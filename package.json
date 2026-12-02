@@ -10,9 +10,12 @@
     "test:sim": "tsx tests/sim/run.ts"
   },
   "dependencies": {
-    "phaser": "^3.90.0"
+    "phaser": "^3.90.0",
+    "ws": "^8.23.1"
   },
   "devDependencies": {
+    "@types/node": "^22.20.7",
+    "@types/ws": "^8.18.2",
     "tsx": "^4.19.2",
     "typescript": "^5.7.3",
     "vite": "^6.3.5",
