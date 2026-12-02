@@ -28,8 +28,8 @@ export class GameScene extends Phaser.Scene {
     this.hud = new Hud({
       onStart: () => this.startRun(),
       onRestart: () => this.startRun(),
-      onChooseMod: (m: ModId) => this.world.chooseMod(m),
-      onToggleMute: () => this.sfx.toggleMute(),
+      onChooseMod: (m: ModId) => { this.sfx.unlock(); this.world.chooseMod(m); },
+      onToggleMute: () => { this.sfx.unlock(); return this.sfx.toggleMute(); },
     });
     this.newWorld();
     this.hud.showStart();
@@ -46,6 +46,7 @@ export class GameScene extends Phaser.Scene {
 
   startRun() {
     this.sfx.unlock();
+    this.sfx.play('start');
     this.newWorld();
     this.started = true;
     this.input2.reset();
@@ -65,9 +66,19 @@ export class GameScene extends Phaser.Scene {
     const as = toScreen(w.hero.aim.x, w.hero.aim.y);
     const look = { x: (as.x - hs.x) * 0.12, y: (as.y - hs.y) * 0.12 };
     const target = { x: hs.x + Phaser.Math.Clamp(look.x, -90, 90), y: hs.y + Phaser.Math.Clamp(look.y, -60, 60) - 20 };
+    // Cu bossul în arenă, camera se apleacă spre el ca să rămână vizibil (eroul rămâne în cadru).
+    const boss = w.enemies.find(e => e.kind === 'boss' && e.alive);
+    if (boss) {
+      const bs = toScreen(boss.pos.x, boss.pos.y);
+      target.x += Phaser.Math.Clamp((bs.x - hs.x) * 0.4, -220, 220);
+      target.y += Phaser.Math.Clamp((bs.y - 60 - hs.y) * 0.4, -200, 120);
+    }
     const k = 1 - Math.exp(-8 * dt);
     this.camPos.x += (target.x - this.camPos.x) * k;
     this.camPos.y += (target.y - this.camPos.y) * k;
+    // Zoom adaptat la fereastră: arena rămâne lizibilă la 1280×720 și la 1920×1080 (cu o mică pulsație la impact).
+    const base = Phaser.Math.Clamp(Math.min(cam.width / 1250, cam.height / 710), 0.55, 2.4);
+    cam.setZoom(base * (1 + this.renderer2.zoomPunch));
     cam.centerOn(this.camPos.x, this.camPos.y);
 
     const screenToIso = (px: number, py: number) => {
@@ -93,7 +104,8 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleKey(code: string) {
-    if (code === 'KeyM') this.hud.setMuted(this.sfx.toggleMute());
+    if (code === 'KeyM') { this.sfx.unlock(); this.hud.setMuted(this.sfx.toggleMute()); }
+    if (code === 'KeyH') this.hud.toggleHelp();
     const w = this.world;
     if (!this.started) {
       if (code === 'Enter' || code === 'Space') this.startRun();

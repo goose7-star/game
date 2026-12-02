@@ -1,5 +1,7 @@
-// Interfață DOM peste canvas: ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
-import type { GameEvent, ModId } from '../sim/types';
+// Interfață DOM peste canvas (în română): ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
+// #ui are pointer-events: none; doar butoanele/cărțile/ecranele modale captează mouse-ul, deci jocul rămâne jucabil.
+import { CFG } from '../sim/config';
+import type { GameEvent, ModId, Phase } from '../sim/types';
 import type { World } from '../sim/world';
 
 export interface HudCallbacks {
@@ -9,59 +11,226 @@ export interface HudCallbacks {
   onToggleMute: () => boolean | void;
 }
 
+const MODS: Record<'split_hook' | 'ember_chain', { name: string; cls: string; effect: string; utility: string; icon: string }> = {
+  split_hook: {
+    name: 'Cârlig despicat', cls: 'hook',
+    effect: 'La rechemare, vârful suliței se despică și agață primul inamic ușor lovit, târându-l după el până la tine. Acolo rămâne amețit o secundă.',
+    utility: '<b>Utilitate:</b> controlezi lupta — scoți un Nituitor din spatele grupului, îl aduci la lovitura scurtă și câștigi o pauză. Pe boss nu agață, ci îl sfâșie (daune în plus).',
+    icon: '<svg viewBox="0 0 64 36"><path d="M4 18 H40" stroke="#4fe3ff" stroke-width="4"/><path d="M40 18 L58 18 M40 18 L52 6 M40 18 L52 30" stroke="#eafcff" stroke-width="3.5" fill="none" stroke-linecap="round"/></svg>',
+  },
+  ember_chain: {
+    name: 'Jar pe lanț', cls: 'ember',
+    effect: 'Traseul de întoarcere al suliței lasă o dâră de jar auriu care arde inamicii ce o calcă, două secunde și ceva.',
+    utility: '<b>Utilitate:</b> controlezi spațiul — recheamă sulița printr-un coridor ca să-l blochezi cu foc, ori pe lângă tine ca să ții Zgurile la distanță în timp ce te retragi.',
+    icon: '<svg viewBox="0 0 64 36"><path d="M4 26 Q18 10 32 22 T60 14" stroke="#ffd24a" stroke-width="5" fill="none" stroke-linecap="round"/><path d="M14 28 Q20 12 24 26 M34 26 Q40 10 44 24" stroke="#ff7a1a" stroke-width="3" fill="none"/></svg>',
+  },
+};
+
+const SPEAR: Record<string, { t: string; cls: string }> = {
+  held: { t: 'În mână', cls: '' },
+  flying: { t: 'În zbor', cls: 'fly' },
+  embedded: { t: 'Înfiptă — clic dreapta o recheamă', cls: 'stuck' },
+  returning: { t: 'Revine', cls: 'back' },
+};
+
+const ICON_ON = '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path d="M11 5.5c1.5 1.5 1.5 3.500 0 5M12.800 3.800c2.500 2.500 2.500 5.900 0 8.400" stroke="currentColor" fill="none" stroke-width="1.300"/></svg>';
+const ICON_OFF = '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path d="M11 5l4 6M15 5l-4 6" stroke="currentColor" fill="none" stroke-width="1.400"/></svg>';
+
+const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
+
 export class Hud {
   private root: HTMLElement;
-  private screen: HTMLElement;
-  private bar: HTMLElement;
-  private msg: HTMLElement;
-  private msgT = 0;
-  private lastPhase = '';
+  private screen!: HTMLElement;
+  private el: Record<string, HTMLElement> = {};
+  private lastKey = '';
+  private msgUntil = 0;
+  private muted = false;
+  private helpOpen = true;
+  private lastHp = -1;
+  private prevMod: ModId = 'none';
+  private curMod: ModId = 'none';
+  private cache: Record<string, string> = {};
 
   constructor(private cb: HudCallbacks) {
     this.root = document.getElementById('ui')!;
+    try { const m = localStorage.getItem('cdf_lastMod'); if (m === 'split_hook' || m === 'ember_chain') this.prevMod = m; } catch { /* fără stocare */ }
     this.root.innerHTML = `
-      <div id="hud-bar"></div>
-      <div id="hud-msg"></div>
+      <div id="hud-tl" class="panel-box">
+        <div class="lbl"><span>Viață</span><span id="hp-n"></span></div>
+        <div class="bar"><i class="ghost" id="hp-ghost"></i><i id="hp-fill"></i></div>
+        <div class="lbl"><span>Eschivă <span class="small">[Space]</span></span><span id="dash-n"></span></div>
+        <div class="bar dash" id="dash-bar"><i id="dash-fill"></i></div>
+        <div class="row"><span class="small">Suliță</span><span class="chip spear" id="spear-chip"></span></div>
+        <div class="row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
+      </div>
+      <div id="hud-top">
+        <div id="boss"><div class="nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
+        <div id="objective" class="panel-box"></div>
+        <div id="hud-msg"></div>
+      </div>
+      <div id="hud-help" class="panel-box">
+        <div><kbd>W A S D</kbd>mișcare</div>
+        <div><kbd>Clic stânga</kbd>lovitură scurtă (combo de 3)</div>
+        <div class="sp"><kbd>Clic dreapta</kbd>aruncă sulița / o recheamă</div>
+        <div><kbd>Space</kbd>eschivă (te face invulnerabil o clipă)</div>
+        <div class="small" style="margin-top:4px">Sulița lovește tare la <b>retur</b>: așază-te ca drumul ei înapoi să treacă prin inamici.</div>
+      </div>
+      <div id="hud-br">
+        <button class="ibtn" id="b-help" title="Arată / ascunde comenzile (H)">Comenzi [H]</button>
+        <button class="ibtn" id="b-mute" title="Sunet pornit / oprit (M)"></button>
+      </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    this.bar = this.root.querySelector('#hud-bar')!;
-    this.msg = this.root.querySelector('#hud-msg')!;
+    for (const id of ['hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
+    this.el['b-help'].addEventListener('click', () => this.toggleHelp());
+    this.setMuted(false);
   }
+
+  private set(key: string, html: string, id = key) {
+    if (this.cache[key] !== html) { this.cache[key] = html; this.el[id].innerHTML = html; }
+  }
+
+  toggleHelp() { this.helpOpen = !this.helpOpen; this.el['hud-help'].style.display = this.helpOpen ? 'block' : 'none'; }
 
   showStart() {
-    this.screen.innerHTML = `<div class="panel"><h1>Clopotul de Fier</h1><p>WASD mișcare · Clic stânga lovitură · Clic dreapta aruncă / recheamă sulița · Space eschivă</p><button id="b-start">Intră în turnătorie</button></div>`;
+    this.hideHud();
+    this.screen.innerHTML = `<div class="scr">
+      <h1>Clopotul de Fier</h1>
+      <div class="sub">O turnătorie părăsită. Un clopot crăpat. O suliță cu lanț.</div>
+      <div class="ctl">
+        <div><kbd>W A S D</kbd>mișcare</div><div><kbd>Space</kbd>eschivă</div>
+        <div><kbd>Clic stânga</kbd>lovitură scurtă</div><div><kbd>Clic dreapta</kbd>aruncă / recheamă sulița</div>
+        <div><kbd>M</kbd>sunet pornit / oprit</div><div><kbd>H</kbd>arată / ascunde comenzile</div>
+      </div>
+      <button class="big" id="b-start">Intră în turnătorie</button>
+      <div class="note">Sfat: sulița lovește mult mai tare pe drumul de întoarcere. Aruncă-o dincolo de inamici, apoi cheam-o prin ei. (Enter / Space)</div>
+    </div>`;
     this.screen.style.display = 'flex';
     this.screen.querySelector('#b-start')!.addEventListener('click', () => this.cb.onStart());
+    this.lastKey = '';
   }
 
-  showPlaying() { this.screen.style.display = 'none'; this.screen.innerHTML = ''; this.lastPhase = ''; }
+  private hideHud() { for (const k of ['hud-tl', 'hud-top', 'hud-help', 'hud-br']) this.el[k].style.display = 'none'; }
 
-  setMuted(_m: boolean) { /* afișat în bară la update */ }
+  showPlaying() {
+    this.screen.style.display = 'none'; this.screen.innerHTML = '';
+    this.lastKey = ''; this.lastHp = -1; this.cache = {};
+    if (this.curMod !== 'none') this.prevMod = this.curMod;
+    this.curMod = 'none';
+    this.el['hud-tl'].style.display = 'block'; this.el['hud-top'].style.display = 'block';
+    this.el['hud-br'].style.display = 'flex'; this.el['hud-help'].style.display = this.helpOpen ? 'block' : 'none';
+    this.el['hud-msg'].style.opacity = '0';
+    document.getElementById('hurt')!.className = '';
+  }
+
+  setMuted(m: boolean) {
+    this.muted = m;
+    this.el['b-mute'].innerHTML = (m ? ICON_OFF : ICON_ON) + (m ? 'Sunet oprit [M]' : 'Sunet [M]');
+  }
 
   confirmRestart() { return true; }
 
-  update(w: World, events: GameEvent[]) {
-    for (const e of events) if (e.type === 'message') { this.msg.textContent = e.text; this.msgT = e.duration; }
-    this.msgT -= 1 / 60;
-    this.msg.style.opacity = this.msgT > 0 ? '1' : '0';
-    const h = w.hero;
-    this.bar.textContent = `Viață ${Math.ceil(h.hp)}/${h.maxHp} · Eschivă ${h.dashCd > 0 ? h.dashCd.toFixed(1) + 's' : 'gata'} · Sulița: ${w.spear.state} · Faza: ${w.phase}`;
-    const key = w.choosingMod ? 'choose' : w.phase;
-    if (key !== this.lastPhase) {
-      this.lastPhase = key;
-      if (w.choosingMod) {
-        this.screen.style.display = 'flex';
-        this.screen.innerHTML = `<div class="panel"><h2>Alege modificarea rechemării</h2>
-          <button id="m1">1 · Cârlig despicat</button><button id="m2">2 · Jar pe lanț</button></div>`;
-        this.screen.querySelector('#m1')!.addEventListener('click', () => this.cb.onChooseMod('split_hook'));
-        this.screen.querySelector('#m2')!.addEventListener('click', () => this.cb.onChooseMod('ember_chain'));
-      } else if (w.phase === 'victory' || w.phase === 'defeat') {
-        this.screen.style.display = 'flex';
-        this.screen.innerHTML = `<div class="panel"><h2>${w.phase === 'victory' ? 'Victorie' : 'Înfrângere'}</h2><button id="b-r">Joacă din nou (R)</button></div>`;
-        this.screen.querySelector('#b-r')!.addEventListener('click', () => this.cb.onRestart());
-      } else {
-        this.screen.style.display = 'none';
+  private objective(w: World): string {
+    const alive = w.enemies.filter(e => e.alive);
+    const foes = alive.filter(e => e.kind !== 'dummy').length;
+    const dummies = alive.filter(e => e.kind === 'dummy').length;
+    const ph: Phase = w.phase;
+    switch (ph) {
+      case 'tutorial': return dummies > 0 ? `Sparge manechinele — doar <b>la retur</b> (au mai rămas ${dummies})` : 'Bine! Pregătește-te de luptă';
+      case 'wave1': return `Valul 1 — învinge <b>Zgurile</b> (${foes})`;
+      case 'wave2': return `Valul 2 — <b>Nituitorii</b> trag de departe; rechemarea prin grup lovește mai tare (${foes})`;
+      case 'reward': return w.pickups.some(p => p.kind === 'relic') ? 'Ia <b>obiectul strălucitor</b> din lumina aurie' : 'Alege o modificare a rechemării';
+      case 'wave3': return `Valul 3 — rezistă și învinge (${foes})`;
+      case 'bossIntro': return 'Clopotul se trezește…';
+      case 'boss': {
+        const b = alive.find(e => e.kind === 'boss');
+        if (b && b.state === 'slamRecover') return '<b>Ciocan înfipt!</b> Contraatacă acum';
+        if (b && (b.state === 'stunned' || b.vulnerable)) return '<b>Turnătorul e amețit!</b> Lovește-l';
+        return 'Învinge <b>Turnătorul</b> — fugi de ciocan, folosește sulița și atacă-l când rămâne înfipt';
       }
+      case 'victory': return 'Victorie';
+      case 'defeat': return 'Ai căzut';
+      default: return '';
     }
+  }
+
+  update(w: World, events: GameEvent[]) {
+    const now = performance.now();
+    for (const e of events) {
+      if (e.type === 'message') { this.el['hud-msg'].textContent = e.text; this.msgUntil = now + e.duration * 1000; }
+      else if (e.type === 'modChosen') { this.curMod = e.mod; try { localStorage.setItem('cdf_lastMod', e.mod); } catch { /* ignorat */ } }
+      else if (e.type === 'heroHurt') { const h = document.getElementById('hurt')!; h.className = 'on'; requestAnimationFrame(() => requestAnimationFrame(() => { h.className = w.hero.hp / w.hero.maxHp < 0.3 ? 'low' : ''; })); }
+    }
+    this.el['hud-msg'].style.opacity = now < this.msgUntil ? '1' : '0';
+
+    const h = w.hero;
+    const hpPct = Math.max(0, h.hp / h.maxHp) * 100;
+    (this.el['hp-fill'] as HTMLElement).style.width = hpPct + '%';
+    (this.el['hp-ghost'] as HTMLElement).style.width = hpPct + '%';
+    this.set('hp-n', `${Math.ceil(h.hp)} / ${h.maxHp}`);
+    if (h.hp / h.maxHp < 0.3 && h.alive) { const hu = document.getElementById('hurt')!; if (hu.className === '') hu.className = 'low'; }
+    else if (h.hp / h.maxHp >= 0.3) { const hu = document.getElementById('hurt')!; if (hu.className === 'low') hu.className = ''; }
+
+    const ready = h.dashCd <= 0;
+    (this.el['dash-fill'] as HTMLElement).style.width = (ready ? 100 : (1 - h.dashCd / CFG.hero.dashCd) * 100) + '%';
+    this.el['dash-bar'].className = 'bar dash' + (ready ? ' ready' : '');
+    this.set('dash-n', ready ? '<span style="color:#9ff4ff">gata</span>' : h.dashCd.toFixed(1) + 's');
+
+    const sp = SPEAR[w.spear.state] ?? { t: w.spear.state, cls: '' };
+    this.set('spear-chip', sp.t);
+    this.el['spear-chip'].className = 'chip spear ' + sp.cls;
+    const mod = w.mod;
+    this.set('mod-chip', mod === 'none' ? '— nicio modificare —' : MODS[mod].name);
+    this.el['mod-chip'].className = 'chip mod ' + (mod === 'none' ? '' : MODS[mod].cls === 'hook' ? 'hook' : 'ember');
+
+    const boss = w.enemies.find(e => e.kind === 'boss' && e.alive);
+    this.el['boss'].style.display = boss ? 'block' : 'none';
+    if (boss) (this.el['boss-fill'] as HTMLElement).style.width = Math.max(0, boss.hp / boss.maxHp) * 100 + '%';
+    this.set('objective', this.objective(w));
+
+    const key = w.choosingMod ? 'choose' : w.over ? w.phase : 'play';
+    if (key === this.lastKey) return;
+    this.lastKey = key;
+    if (key === 'choose') this.showChoose();
+    else if (key === 'victory' || key === 'defeat') this.showEnd(w);
+    else this.screen.style.display = 'none';
+  }
+
+  private showChoose() {
+    const card = (id: 'split_hook' | 'ember_chain', n: number) => {
+      const m = MODS[id];
+      const tag = this.prevMod === id ? '<div class="tag">Alesă data trecută</div>' : this.prevMod !== 'none' ? '<div class="tag">Încearc-o pe aceasta</div>' : '';
+      return `<button class="card ${m.cls}" id="m${n}"><span class="key">${n}</span>${m.icon}<h3>${m.name}</h3><div class="ef">${m.effect}</div><div class="ut">${m.utility}</div>${tag}</button>`;
+    };
+    this.screen.style.display = 'flex';
+    this.screen.innerHTML = `<div class="scr"><h2 style="color:#ffd27a">Obiectul se aprinde în mâna ta</h2>
+      <div class="sub" style="margin:4px 0 0">Alege cum se schimbă rechemarea suliței (clic sau tasta 1 / 2)</div>
+      <div class="cards">${card('split_hook', 1)}${card('ember_chain', 2)}</div></div>`;
+    this.screen.querySelector('#m1')!.addEventListener('click', () => { this.cb.onChooseMod('split_hook'); });
+    this.screen.querySelector('#m2')!.addEventListener('click', () => { this.cb.onChooseMod('ember_chain'); });
+  }
+
+  private showEnd(w: World) {
+    const win = w.phase === 'victory', s = w.stats;
+    const used = w.mod !== 'none' ? w.mod : this.curMod;
+    const other = used === 'split_hook' ? 'ember_chain' : used === 'ember_chain' ? 'split_hook' : null;
+    const tip = other
+      ? `Încearcă și <b>${MODS[other].name}</b> data viitoare — schimbă complet felul în care folosești rechemarea.`
+      : 'Data viitoare ia obiectul din lumina aurie și alege o modificare a rechemării.';
+    this.screen.style.display = 'flex';
+    this.screen.innerHTML = `<div class="scr">
+      <h2 class="${win ? 'win' : 'lose'}">${win ? 'Victorie' : 'Înfrângere'}</h2>
+      <div class="sub" style="margin:0">${win ? 'Turnătorul a căzut, iar clopotul tace' : 'Clopotul bate pentru tine'}</div>
+      <div class="stats">
+        <div><div class="v">${fmtTime(s.time)}</div><div class="k">Timp</div></div>
+        <div><div class="v">${s.kills}</div><div class="k">Inamici învinși</div></div>
+        <div><div class="v">${s.returnHits}</div><div class="k">Lovituri la retur</div></div>
+        <div><div class="v">${used === 'none' ? '—' : MODS[used].name}</div><div class="k">Modificare</div></div>
+      </div>
+      <div class="tip">${tip}</div>
+      <button class="big" id="b-r">Joacă din nou (R)</button></div>`;
+    this.screen.querySelector('#b-r')!.addEventListener('click', () => this.cb.onRestart());
+    if (used !== 'none') { this.prevMod = used; try { localStorage.setItem('cdf_lastMod', used); } catch { /* ignorat */ } }
   }
 }

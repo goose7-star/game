@@ -10,18 +10,56 @@ import { updateHazards } from './mods';
 import { updateEnemies, makeEnemy } from './enemies';
 import { updateDirector, initDirector, debugSkipTo, type DirectorState } from './director';
 
-export class World {
+/** Un jucător din partidă. Identitatea (id) e separată de numele afișat. */
+export interface Player {
+  id: string;
+  /** 0 = gazda / primul jucător; dă culoarea de accent. */
+  slot: number;
+  name: string;
   hero: Hero;
   spear: Spear;
+  mod: ModId;
+  /** Jucătorul a ridicat obiectul de modificare și își alege modificarea (doar el; simularea continuă). */
+  choosingMod: boolean;
+  connected: boolean;
+  stats: RunStats;
+  /** Ultimul input primit (serverul îl reaplică dacă un pachet întârzie). */
+  lastInput: InputState;
+}
+
+export function emptyInput(): InputState {
+  return { move: { x: 0, y: 0 }, aim: { x: 0, y: 0 }, meleePressed: false, spearPressed: false, dashPressed: false };
+}
+
+function makeHero(pos: Vec): Hero {
+  return {
+    pos: copy(pos), vel: v(), facing: norm(v(-1, -1)), aim: v(0, 0), radius: CFG.hero.radius,
+    hp: CFG.hero.maxHp, maxHp: CFG.hero.maxHp, alive: true,
+    dashT: 0, dashCd: 0, dashDir: v(), invuln: 0, meleeCd: 0, meleeSwing: 0, meleeDir: v(-1, 0),
+    hurtFlash: 0, speedMul: 1,
+  };
+}
+
+function makeSpear(pos: Vec): Spear {
+  return {
+    state: 'held', pos: copy(pos), prev: copy(pos), dir: v(1, 0), remaining: 0,
+    surface: 'floor', hitIds: [], hookedId: null, trailAcc: 0, stateT: 0, returnDist: 0,
+  };
+}
+
+export class World {
+  players: Player[] = [];
+  /**
+   * Jucătorul „curent” în timpul unui pas: codul eroului/suliței folosește w.hero / w.spear / w.mod,
+   * iar fiecare inamic e actualizat cu ținta lui drept jucător curent. Așa logica de luptă rămâne una singură.
+   */
+  cur!: Player;
   enemies: Enemy[] = [];
   projectiles: Projectile[] = [];
   hazards: Hazard[] = [];
   pickups: Pickup[] = [];
   events: GameEvent[] = [];
   phase: Phase = 'tutorial';
-  mod: ModId = 'none';
-  /** Obiectul de modificare a fost ridicat și jocul așteaptă alegerea (simularea e înghețată). */
-  choosingMod = false;
   /** Îngheț scurt la impact („hitstop”). */
   hitstop = 0;
   time = 0;
@@ -30,26 +68,69 @@ export class World {
   director: DirectorState;
   private nextId = 1;
 
-  constructor(seed = 1234, opts: { mod?: ModId } = {}) {
+  constructor(seed = 1234, opts: { mod?: ModId; players?: { id: string; name: string }[] } = {}) {
     this.rng = makeRng(seed);
-    const s = CFG.arena.heroSpawn;
-    this.hero = {
-      pos: v(s.x, s.y), vel: v(), facing: norm(v(-1, -1)), aim: v(0, 0), radius: CFG.hero.radius,
-      hp: CFG.hero.maxHp, maxHp: CFG.hero.maxHp, alive: true,
-      dashT: 0, dashCd: 0, dashDir: v(), invuln: 0, meleeCd: 0, meleeSwing: 0, meleeDir: v(-1, 0),
-      hurtFlash: 0, speedMul: 1,
-    };
-    this.spear = {
-      state: 'held', pos: copy(this.hero.pos), prev: copy(this.hero.pos), dir: v(1, 0), remaining: 0,
-      surface: 'floor', hitIds: [], hookedId: null, trailAcc: 0, stateT: 0, returnDist: 0,
-    };
-    if (opts.mod) this.mod = opts.mod;
+    const list = opts.players && opts.players.length ? opts.players : [{ id: 'p1', name: 'Vânător' }];
+    for (const p of list) this.addPlayer(p.id, p.name);
+    this.cur = this.players[0];
+    if (opts.mod) for (const p of this.players) p.mod = opts.mod;
     this.director = initDirector(this);
+  }
+
+  /** Adaugă un jucător (sau îl reconectează dacă există deja). */
+  addPlayer(id: string, name: string): Player {
+    const ex = this.players.find(p => p.id === id);
+    if (ex) { ex.connected = true; ex.name = name; return ex; }
+    const slot = [0, 1, 2, 3].find(s => !this.players.some(p => p.slot === s)) ?? this.players.length;
+    const s = CFG.arena.heroSpawn;
+    const off = slot === 0 ? { x: 0, y: 0 } : { x: 60 * slot, y: -60 * slot };
+    const pos = { x: s.x + off.x, y: s.y + off.y };
+    const p: Player = {
+      id, slot, name, hero: makeHero(pos), spear: makeSpear(pos), mod: 'none', choosingMod: false, connected: true,
+      stats: { time: 0, kills: 0, returnHits: 0, damageTaken: 0 }, lastInput: emptyInput(),
+    };
+    this.players.push(p);
+    if (!this.cur) this.cur = p;
+    this.emit({ type: 'playerJoined', pid: id, pos: copy(pos) });
+    return p;
+  }
+
+  removePlayer(id: string) {
+    const p = this.players.find(q => q.id === id);
+    if (!p) return;
+    if (p.spear.hookedId !== null) { const e = this.enemyById(p.spear.hookedId); if (e) e.hooked = false; }
+    this.players = this.players.filter(q => q !== p);
+    if (this.cur === p) this.cur = this.players[0];
+  }
+
+  player(id: string) { return this.players.find(p => p.id === id); }
+
+  // Compatibilitate: eroul / sulița / modificarea „curente” (în afara pasului = primul jucător).
+  get hero(): Hero { return this.cur.hero; }
+  get spear(): Spear { return this.cur.spear; }
+  get mod(): ModId { return this.cur.mod; }
+  set mod(m: ModId) { this.cur.mod = m; }
+  /** Adevărat cât timp vreun jucător își alege modificarea. */
+  get choosingMod(): boolean { return this.players.some(p => p.choosingMod); }
+  set choosingMod(v: boolean) { for (const p of this.players) p.choosingMod = v; }
+
+  /** Eroul viu cel mai apropiat de un punct (ținta inamicilor). */
+  nearestPlayer(pos: Vec): Player {
+    let best = this.players[0], bd = Infinity;
+    for (const p of this.players) {
+      if (!p.hero.alive) continue;
+      const d = dist(p.hero.pos, pos);
+      if (d < bd) { bd = d; best = p; }
+    }
+    return best;
   }
 
   id() { return this.nextId++; }
 
-  emit(e: GameEvent) { this.events.push(e); }
+  emit(e: GameEvent) {
+    if (e.pid === undefined && this.cur) e.pid = this.cur.id;
+    this.events.push(e);
+  }
 
   /** Golește evenimentele (le consumă randarea/sunetul). */
   drainEvents(): GameEvent[] {
@@ -72,29 +153,48 @@ export class World {
   /** Doar pentru testare: sare direct la o fază a partidei. */
   debugSkipTo(phase: string) { debugSkipTo(this, phase); }
 
-  chooseMod(mod: ModId) {
-    if (!this.choosingMod) return;
-    this.mod = mod;
-    this.choosingMod = false;
-    this.emit({ type: 'modChosen', mod });
+  /** Alegerea modificării suliței — doar pentru jucătorul dat (implicit primul). */
+  chooseMod(mod: ModId, playerId?: string) {
+    const p = playerId ? this.player(playerId) : this.players.find(q => q.choosingMod) ?? this.players[0];
+    if (!p || !p.choosingMod) return;
+    p.mod = mod;
+    p.choosingMod = false;
+    this.emit({ type: 'modChosen', mod, pid: p.id });
   }
 
-  step(dt: number, input: InputState) {
+  /**
+   * Un pas de simulare. `inputs` e fie input-ul primului jucător (solo / teste), fie un dicționar id → input.
+   * Jucătorii fără input nou își păstrează direcția de mers și ținta, dar nu repetă acțiunile pe front.
+   */
+  step(dt: number, inputs: InputState | Record<string, InputState>) {
     dt = Math.min(dt, 1 / 30);
-    if (this.choosingMod || this.over) {
-      // Simularea e oprită, dar consumăm input-ul pe front ca să nu „explodeze” la reluare.
-      return;
+    const map: Record<string, InputState> = isInput(inputs) ? { [this.players[0]?.id]: inputs } : inputs;
+    for (const p of this.players) {
+      const inp = map[p.id];
+      if (inp) p.lastInput = inp;
+      else p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false };
+      if (!p.connected) p.lastInput = { ...emptyInput(), aim: p.lastInput.aim };
     }
+    if (this.over) return;
     if (this.hitstop > 0) {
       this.hitstop -= dt;
+      // Acțiunile pe front nu se pierd în timpul hitstop-ului: rămân în input pentru pasul următor.
       return;
     }
     this.time += dt;
     this.stats.time = this.time;
 
-    updateHero(this, input, dt);
-    updateSpear(this, input, dt);
+    for (const p of this.players) {
+      this.cur = p;
+      p.stats.time = this.time;
+      const inp = p.choosingMod ? { ...emptyInput(), aim: p.lastInput.aim } : p.lastInput;
+      updateHero(this, inp, dt);
+      updateSpear(this, inp, dt);
+      p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false };
+    }
+    this.cur = this.players[0];
     updateEnemies(this, dt);
+    this.cur = this.players[0];
     updateProjectiles(this, dt);
     updateHazards(this, dt);
     updatePickups(this, dt);
@@ -102,11 +202,15 @@ export class World {
     updateDirector(this, dt);
 
     this.enemies = this.enemies.filter(e => e.alive);
-    if (!this.hero.alive && this.phase !== 'defeat') {
+    if (this.players.every(p => !p.hero.alive) && this.phase !== 'defeat') {
       this.phase = 'defeat';
       this.emit({ type: 'phase', phase: 'defeat' });
     }
   }
+}
+
+function isInput(x: unknown): x is InputState {
+  return !!x && typeof x === 'object' && 'move' in (x as object) && 'aim' in (x as object);
 }
 
 /** Ține un punct în arenă și în afara clopotului. Returnează true dacă a fost corectat de perete. */
@@ -128,38 +232,43 @@ export function confine(p: Vec, r: number): boolean {
 }
 
 function updateProjectiles(w: World, dt: number) {
-  const h = w.hero;
   for (const p of w.projectiles) {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
     p.life -= dt;
     if (len(p.pos) > CFG.arena.radius || len(p.pos) < CFG.arena.bellRadius) p.life = 0;
-    if (p.life > 0 && h.alive && dist(p.pos, h.pos) < p.radius + h.radius) {
+    for (const pl of w.players) {
+      const h = pl.hero;
+      if (p.life <= 0 || !h.alive || dist(p.pos, h.pos) >= p.radius + h.radius) continue;
+      w.cur = pl;
+      // În timpul eschivei nitul trece prin erou.
       if (damageHero(w, p.damage, 'rivet', p.pos)) p.life = 0;
-      else if (h.invuln > 0) { /* trece prin erou în timpul eschivei */ }
     }
   }
+  w.cur = w.players[0];
   w.projectiles = w.projectiles.filter(p => p.life > 0);
 }
 
 function updatePickups(w: World, dt: number) {
-  const h = w.hero;
   for (const p of w.pickups) {
     p.t += dt;
+    // Cel mai apropiat erou viu „atrage” globul.
+    const pl = w.nearestPlayer(p.pos);
+    const h = pl.hero;
     const d = dist(p.pos, h.pos);
-    if (p.kind === 'heal' && d < 120 && p.t > 0.4) {
-      // Ușor magnetism ca să fie satisfăcător.
+    if (p.kind === 'heal' && d < 120 && p.t > 0.4 && h.alive) {
       const pull = norm(sub(h.pos, p.pos));
       p.pos = add(p.pos, scale(pull, Math.min(d, 380 * dt)));
     }
-    if (d < h.radius + 18 && p.t > 0.3) {
+    if (h.alive && d < h.radius + 18 && p.t > 0.3) {
       if (p.kind === 'heal') {
         h.hp = Math.min(h.maxHp, h.hp + 18);
       } else if (p.kind === 'relic') {
-        w.choosingMod = true;
+        // Fiecare jucător își alege propria modificare.
+        for (const q of w.players) if (q.mod === 'none') q.choosingMod = true;
       }
       p.t = -999;
-      w.emit({ type: 'pickup', pos: copy(p.pos), kind: p.kind });
+      w.emit({ type: 'pickup', pos: copy(p.pos), kind: p.kind, pid: pl.id });
     }
   }
   w.pickups = w.pickups.filter(p => p.t > -1);
@@ -181,9 +290,10 @@ function resolveCollisions(w: World) {
       }
     }
   }
-  // Eroul nu trece prin inamici (în afara eschivei).
-  const h = w.hero;
-  if (h.dashT <= 0) {
+  // Eroii nu trec prin inamici (în afara eschivei).
+  for (const pl of w.players) {
+  const h = pl.hero;
+  if (h.dashT <= 0 && h.alive) {
     for (const e of live) {
       if (e.kind === 'dummy') continue;
       const d = dist(h.pos, e.pos), min = h.radius + e.radius;
@@ -196,8 +306,9 @@ function resolveCollisions(w: World) {
       }
     }
   }
-  for (const e of w.enemies) if (!e.hooked) confine(e.pos, e.radius);
   confine(h.pos, h.radius);
+  }
+  for (const e of w.enemies) if (!e.hooked) confine(e.pos, e.radius);
 }
 
 /** Aplică daune unui inamic. Toate sursele trec pe aici ca regulile să fie unitare. */
@@ -217,16 +328,16 @@ export function damageEnemy(w: World, e: Enemy, amount: number, source: DamageSo
     const k = e.kind === 'boss' ? knock * 0.12 : knock;
     e.knock.x += knockDir.x * k; e.knock.y += knockDir.y * k;
   }
-  if (source === 'return') w.stats.returnHits++;
+  if (source === 'return') { w.stats.returnHits++; w.cur.stats.returnHits++; }
   const killed = e.hp <= 0;
   w.emit({ type: 'hit', pos: copy(e.pos), amount: dmg, source, enemyId: e.id, heavy, killed });
   if (source !== 'ember') w.hitstop = Math.max(w.hitstop, heavy ? CFG.hitstop.heavy : CFG.hitstop.light);
   if (killed) {
     e.alive = false;
     e.hp = 0;
-    if (e.kind !== 'dummy') w.stats.kills++;
+    if (e.kind !== 'dummy') { w.stats.kills++; w.cur.stats.kills++; }
     w.emit({ type: 'kill', pos: copy(e.pos), kind: e.kind, enemyId: e.id });
-    if (w.spear.hookedId === e.id) w.spear.hookedId = null;
+    for (const pl of w.players) if (pl.spear.hookedId === e.id) { pl.spear.hookedId = null; pl.hero.speedMul = 1; }
     // Recompensă mică: globuri de viață din Zgură, uneori.
     if ((e.kind === 'grunt' && w.rng() < 0.22) || (e.kind === 'riveter' && w.rng() < 0.45)) {
       w.pickups.push({ id: w.id(), kind: 'heal', pos: copy(e.pos), t: 0 });
@@ -243,6 +354,7 @@ export function damageHero(w: World, amount: number, source: DamageSource, from:
   h.invuln = CFG.hero.hurtInvuln;
   h.hurtFlash = 0.25;
   w.stats.damageTaken += amount;
+  w.cur.stats.damageTaken += amount;
   const kb = norm(sub(h.pos, from));
   h.vel.x += kb.x * 260; h.vel.y += kb.y * 260;
   w.emit({ type: 'heroHurt', pos: copy(h.pos), amount, source });

@@ -51,7 +51,7 @@ export function onReturnStep(w: World, from: Vec, to: Vec) {
       s.trailAcc -= C.spacing;
       const t = 1 - s.trailAcc / Math.max(1e-3, dist(from, to));
       const p = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
-      w.hazards.push({ kind: 'ember', pos: p, radius: C.radius, life: C.life, maxLife: C.life });
+      w.hazards.push({ kind: 'ember', pos: p, radius: C.radius, life: C.life, maxLife: C.life, owner: w.cur.id });
       w.emit({ type: 'emberDrop', pos: copy(p) });
     }
   }
@@ -87,18 +87,26 @@ export function updateHazards(w: World, dt: number) {
         if (!e.alive || e.emberCd > 0) continue;
         if (dist(e.pos, hz.pos) < hz.radius + e.radius * 0.6) {
           e.emberCd = C.tickCd;
+          const owner = hz.owner ? w.player(hz.owner) : undefined;
+          if (owner) w.cur = owner;
           damageEnemy(w, e, C.tickDamage, 'ember');
+          w.cur = w.players[0];
         }
       }
     } else if (hz.kind === 'wave') {
       hz.r += hz.speed * dt;
-      const h = w.hero;
-      if (!hz.hitHero && h.alive) {
+      // Unda lovește fiecare erou cel mult o dată; eschiva prin ea (invulnerabilitate) o evită.
+      const hit = (hz.hitPids ??= []);
+      for (const pl of w.players) {
+        const h = pl.hero;
+        if (hit.includes(pl.id) || !h.alive) continue;
         const d = dist(h.pos, hz.center);
         if (Math.abs(d - hz.r) < hz.thickness / 2 + h.radius * 0.5) {
-          if (damageHero(w, hz.damage, 'wave', hz.center)) hz.hitHero = true;
+          w.cur = pl;
+          if (damageHero(w, hz.damage, 'wave', hz.center)) { hit.push(pl.id); hz.hitHero = true; }
         }
       }
+      w.cur = w.players[0];
     }
   }
   w.hazards = w.hazards.filter(hz => (hz.kind === 'ember' ? hz.life > 0 : hz.r < hz.maxR));

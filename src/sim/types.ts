@@ -135,16 +135,16 @@ export interface Projectile {
 
 export type Hazard =
   /** Dâră de jar lăsată de „Jar pe lanț”. Rănește inamicii. */
-  | { kind: 'ember'; pos: Vec; radius: number; life: number; maxLife: number }
+  | { kind: 'ember'; pos: Vec; radius: number; life: number; maxLife: number; owner?: string }
   /** Unda circulară a clopotului. Rănește eroul când banda trece peste el. */
-  | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean };
+  | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean; hitPids?: string[] };
 
 export type PickupKind = 'heal' | 'relic';
 export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number }
 
 export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet';
 
-export type GameEvent =
+export type GameEvent = ({ pid?: string }) & (
   | { type: 'hit'; pos: Vec; amount: number; source: DamageSource; enemyId: number; heavy: boolean; killed: boolean }
   | { type: 'immune'; pos: Vec; enemyId: number }
   | { type: 'heroHurt'; pos: Vec; amount: number; source: DamageSource }
@@ -169,7 +169,8 @@ export type GameEvent =
   | { type: 'drop'; pos: Vec; kind: PickupKind }
   | { type: 'phase'; phase: Phase }
   | { type: 'modChosen'; mod: ModId }
-  | { type: 'message'; text: string; duration: number };
+  | { type: 'message'; text: string; duration: number }
+  | { type: 'playerJoined'; pos: Vec });
 
 export interface RunStats {
   time: number;

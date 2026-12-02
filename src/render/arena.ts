@@ -223,7 +223,7 @@ export function drawAnim(g: Phaser.GameObjects.Graphics, time: number) {
   for (const ch of CHANNELS) {
     const n = ch.pts.length;
     for (let k = 0; k < 3; k++) {
-      const t = ((time * 0.09 + k / 3 + ch.pts[0].x * 0.001) % 1);
+      const t = ((((time * 0.09 + k / 3 + ch.pts[0].x * 0.001) % 1) + 1) % 1);
       const f = t * (n - 1), i = Math.floor(f), fr = f - i;
       const a = ch.pts[i], b = ch.pts[Math.min(i + 1, n - 1)];
       const s = S(a.x + (b.x - a.x) * fr, a.y + (b.y - a.y) * fr);

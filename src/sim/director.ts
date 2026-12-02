@@ -161,7 +161,7 @@ export function updateDirector(w: World, dt: number) {
       if (d.relicDropped && !d.relicTaken && !w.pickups.some(p => p.kind === 'relic' && p.t > -1)) d.relicTaken = true;
       if (d.relicTaken && !w.choosingMod) {
         d.clearT += dt;
-        if (w.mod !== 'none' || d.clearT > 1) { d.clearT = 0; startPhase(w, 'wave3'); }
+        if (w.players.every(p => p.mod !== 'none') || d.clearT > 1) { d.clearT = 0; startPhase(w, 'wave3'); }
       }
       break;
     }

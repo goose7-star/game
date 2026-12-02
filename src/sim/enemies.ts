@@ -54,6 +54,8 @@ export function setState(e: Enemy, s: string) {
 export function updateEnemies(w: World, dt: number) {
   for (const e of w.enemies) {
     if (!e.alive) continue;
+    // Fiecare inamic urmărește eroul viu cel mai apropiat (devine „jucătorul curent” pentru AI).
+    w.cur = w.nearestPlayer(e.pos);
     e.hitFlash = Math.max(0, e.hitFlash - dt);
     e.stateT += dt;
     if (e.hooked) { e.telegraph = null; e.vulnerable = false; continue; }

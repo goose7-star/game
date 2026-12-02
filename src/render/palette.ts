@@ -5,8 +5,8 @@
 // Mediul (bronz, zidărie, metal topit) rămâne în tonuri calde, mate și mai puțin saturate.
 export const PAL = {
   bg: 0x0a0807,
-  floor: 0x2b2420,
-  floorAlt: 0x332a25,
+  floor: 0x3a302a,
+  floorAlt: 0x463a33,
   floorLine: 0x1b1512,
   soot: 0x120e0c,
   wall: 0x1c1613,
