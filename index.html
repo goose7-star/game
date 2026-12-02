@@ -131,6 +131,25 @@
     .skill .v { position: absolute; left: 0; right: 0; bottom: 1px; text-align: center; font-size: 10px; color: var(--dim); z-index: 3; text-shadow: 0 1px 2px #000; }
     .skill .v.gear { color: #6dff8a; }
     #hud-help .bolt { color: #bff6ff; } #hud-help .seal { color: #ffe27a; }
+  
+    /* Iris B: sloturi Q/E generice, efecte de luptă, indicator auto, indicația NPC */
+    .skill .ic { display: flex; align-items: center; justify-content: center; }
+    .skill.ready .ic svg { opacity: 1; }
+    .runes { max-width: 150px; } .rchip { line-height: 1.5; }
+    .rchip .src { font-style: normal; font-size: 9px; margin-left: 3px; padding: 0 3px; border: 1px solid; border-radius: 2px; letter-spacing: .04em; }
+    .rchip .src.atelier { color: #4fe3ff; } .rchip .src.altar { color: #ffd27a; } .rchip .src.reborn { color: #c79bff; } .rchip .src.echipament { color: #ff9a3a; }
+    #fxrow { display: none; flex-wrap: wrap; gap: 5px; margin-top: 8px; }
+    .fxc { font-size: 12px; padding: 2px 8px; border-radius: 2px; border: 1px solid; background: #1b1411; display: inline-flex; align-items: center; gap: 5px; }
+    .fxc.oc { color: #cdf8ff; border-color: #4fe3ff; } .fxc.primed { color: #eafcff; border-color: #4fe3ff; background: #0f3340; box-shadow: 0 0 10px rgba(79,227,255,.6); animation: pulse 1s infinite; }
+    .fxc.lit { color: #ffe9a0; border-color: #ffa23a; background: #3a1f0c; box-shadow: 0 0 10px rgba(255,140,40,.55); }
+    .fxc.storm { color: #eafcff; border-color: #9ff4ff; background: #12303a; box-shadow: 0 0 12px rgba(159,244,255,.6); }
+    .pip { display: inline-block; width: 9px; height: 9px; border-radius: 50%; border: 1px solid #4fe3ff; background: transparent; }
+    .pip.on { background: #4fe3ff; box-shadow: 0 0 6px #4fe3ff; }
+    #auto-ind { display: none; margin-top: 6px; padding: 4px 12px; font-size: 14px; background: rgba(10,30,36,.8); border: 1px solid rgba(79,227,255,.6); border-radius: 3px; color: #cdf8ff; }
+    #auto-ind .aim { letter-spacing: .1em; text-transform: uppercase; font-size: 11px; color: #4fe3ff; } #auto-ind b { color: #fff1d6; font-weight: normal; }
+    #npc-prompt { display: none; position: absolute; left: 50%; bottom: 84px; transform: translateX(-50%); padding: 6px 16px; font-size: 16px; color: #fff1d6; background: rgba(16,11,8,.85); border: 1px solid rgba(255,162,58,.7); border-radius: 3px; text-shadow: 0 1px 3px #000; }
+    #npc-prompt .np-t { color: #ffd27a; letter-spacing: .1em; text-transform: uppercase; font-size: 12px; margin-right: 8px; }
+    .scr.end { max-height: 94vh; overflow: auto; }
   </style>
 </head>
 <body>

@@ -63,7 +63,11 @@ export const CFG = {
   },
   skills: {
     /** Fulger (Q): ținta = inamicul cel mai apropiat de cursor, în `range` de la erou. */
-    bolt: { range: 380, damage: 22, cd: 3.5, knock: 120, chainRange: 180, chainMul: 0.7, jumps: 1, jumpsAltar: 2 },
+    bolt: {
+      range: 380, damage: 22, cd: 3.5, knock: 120, chainRange: 180, chainMul: 0.7, jumps: 1, jumpsAltar: 2,
+      /** Suprasarcină: a `stacks`-a lovitură pe aceeași țintă face daune ×burstMul; încărcăturile expiră după `window` s fără Fulger. */
+      overcharge: { stacks: 3, burstMul: 3, window: 8 },
+    },
     /** Sigiliu de jar (E). */
     seal: {
       range: 320, radius: 70, duration: 4, cd: 8, tickDamage: 7, tickCd: 0.4,
@@ -74,6 +78,23 @@ export const CFG = {
       stunHoldMax: 1.0,
       /** Jar pe lanț: fiecare picătură de dâră din sigiliu îl prelungește (s), până la un maxim total. */
       emberExtend: 0.05, emberExtendMax: 1.0,
+      /** Vatră vie: prima tragere reușită în sigiliu îl prelungește (s), o dată pe sigiliu. */
+      hearthExtend: 2,
+      /** Legătura sigiliului (binding_pull): pulsul încetinește inamicii din cerc. */
+      bindSlow: 0.5, bindSlowT: 2,
+    },
+    /** Nova de gheață: inel din erou; frozen_core îngheață (amețește) inamicii apropiați; polar_wave dublează raza. */
+    nova: { radius: 180, damage: 18, cd: 7, speed: 900, slow: 0.5, slowT: 2, frozenRadius: 90, freezeT: 1.5, polarMul: 2 },
+    /** Furtuna celor Trei Fulgere. */
+    storm: {
+      cd: 9, range: 360, triRadius: 110, delay: 1.1, edgeT: 0.12, arcWidth: 22, damage: 26,
+      centerRadius: 70, centerDamage: 34, tipMargin: 30, eyeDelay: 0.25,
+      frontRange: 220, frontDamage: 18, rodMargin: 24,
+    },
+    /** Efectele echipamentului legate de suliță. */
+    gear: {
+      /** Suliță aprinsă: daune de foc în plus pe fiecare țintă lovită pe restul returului + ardere. */
+      emberReturnDamage: 8, emberReturnBurn: 2.0,
     },
   },
   hitstop: { light: 0.035, heavy: 0.07, finisher: 0.06 },

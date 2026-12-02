@@ -51,7 +51,7 @@ export interface EffectDef {
 
 export const EFFECTS: Record<EffectId, EffectDef> = {
   chain_bolt: { id: 'chain_bolt', skill: 'bolt', name: 'Fulger în lanț', desc: 'După ce lovește ținta, Fulgerul sare la cel mai apropiat alt inamic cu 70% din daune.' },
-  overcharge: { id: 'overcharge', skill: 'bolt', name: 'Suprasarcină', desc: 'Fiecare Fulger pe aceeași țintă adaugă o încărcătură; la a treia, descărcarea face daune triple și consumă încărcăturile.' },
+  overcharge: { id: 'overcharge', skill: 'bolt', name: 'Suprasarcină', desc: 'Fiecare Fulger pe aceeași țintă adaugă o încărcătură; la a treia, descărcarea face daune triple și consumă încărcăturile (încărcăturile expiră după 8 s fără Fulger).' },
   explosive_seal: { id: 'explosive_seal', skill: 'seal', name: 'Jar exploziv', desc: 'Când Sigiliul expiră, detonează și rănește tot ce e în jurul lui.' },
   living_hearth: { id: 'living_hearth', skill: 'seal', name: 'Vatră vie', desc: 'Prima tragere reușită a unui inamic în Sigiliu prelungește Sigiliul cu 2 s (o singură dată pe Sigiliu).' },
   frozen_core: { id: 'frozen_core', skill: 'nova', name: 'Miez înghețat', desc: 'Inamicii aflați aproape de erou când pornește Nova sunt înghețați 1,5 s în loc să fie doar încetiniți.' },

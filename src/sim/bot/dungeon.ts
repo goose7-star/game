@@ -4,7 +4,7 @@ import { CFG } from '../config';
 import { add, dirTo, dist, norm, rot, scale, sub } from '../math';
 import type { Enemy, InputState, Vec } from '../types';
 import type { Player, World } from '../world';
-import { combatActions } from './combat';
+import { combatActions, hasSkill, pressSkill, skillReady } from './combat';
 import type { BotMem } from './mem';
 import { avoidStep, steer } from './nav';
 import {
@@ -13,7 +13,7 @@ import {
 
 const HR = CFG.hero.radius;
 
-export interface Plan { move: Vec; aim: Vec; melee: boolean; spear: boolean; dash: boolean; bolt: boolean; seal: boolean; status: string }
+export interface Plan { move: Vec; aim: Vec; melee: boolean; spear: boolean; dash: boolean; /** Magia de pe Q / E. */ q: boolean; e: boolean; status: string }
 
 /** Ținta în auto-dungeon: amenințările din apropiere după preferință, apoi obiectivele (supape, manechine), apoi orice. */
 export function dungeonTarget(w: World, p: Player, mem: BotMem, near = 420): Enemy | null {
@@ -46,7 +46,7 @@ function fightSpot(p: Player, t: Enemy): Vec | null {
 
 export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan {
   const h = p.hero, D = w.dungeon;
-  const plan: Plan = { move: { x: 0, y: 0 }, aim: add(h.pos, h.facing), melee: false, spear: false, dash: false, bolt: false, seal: false, status: '' };
+  const plan: Plan = { move: { x: 0, y: 0 }, aim: add(h.pos, h.facing), melee: false, spear: false, dash: false, q: false, e: false, status: '' };
   if (mem.roomId !== D.roomId) { mem.roomId = D.roomId; mem.routeIdx = 0; mem.targetId = null; mem.escape = null; }
 
   const zs = collectZones(w, p);
@@ -71,7 +71,9 @@ export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan 
     const tg = w.enemies.find(e => e.alive && e.ai.target);
     status = 'Lovește ținta';
     if (tg) {
-      if (dist(tg.pos, h.pos) > CFG.skills.bolt.range - 40) { goal = tg.pos; stopAt = CFG.skills.bolt.range - 80; }
+      // Ținta altarului cere Fulger sau Sigiliu (vezi director): fără Fulger, sigiliul se pune de mai aproape.
+      const reach = hasSkill(p, 'bolt') ? CFG.skills.bolt.range : CFG.skills.seal.range;
+      if (dist(tg.pos, h.pos) > reach - 40) { goal = tg.pos; stopAt = reach - 80; }
       forceBolt = tg;
     }
   } else if (D.gateOpen && D.gatePos) {
@@ -148,11 +150,14 @@ export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan 
   const act = combatActions(w, p, mem, forceBolt ? null : target, { noMelee: escaping || plan.dash, wantSpearBack });
   if (forceBolt) {
     act.aim = forceBolt.pos;
-    if ((h.boltCd ?? 0) <= 0 && dist(forceBolt.pos, h.pos) <= CFG.skills.bolt.range) act.bolt = true;
+    act.q = act.e = false;
+    if (skillReady(p, 'bolt') && dist(forceBolt.pos, h.pos) <= CFG.skills.bolt.range) pressSkill(p, act, 'bolt');
+    else if (!hasSkill(p, 'bolt') && skillReady(p, 'seal') && dist(forceBolt.pos, h.pos) <= CFG.skills.seal.range) pressSkill(p, act, 'seal');
+    else if (!hasSkill(p, 'bolt') && !hasSkill(p, 'seal') && skillReady(p, 'storm')) pressSkill(p, act, 'storm');
   }
   plan.move = move;
   plan.aim = act.aim ?? (target ? target.pos : len2(move) > 0 ? add(h.pos, scale(move, 100)) : add(h.pos, scale(h.facing, 100)));
-  plan.melee = act.melee; plan.spear = act.spear; plan.bolt = act.bolt; plan.seal = act.seal;
+  plan.melee = act.melee; plan.spear = act.spear; plan.q = act.q; plan.e = act.e;
   plan.status = status;
   return plan;
 }
@@ -162,6 +167,6 @@ const len2 = (v: Vec) => v.x * v.x + v.y * v.y;
 export function planToInput(plan: Plan): InputState {
   return {
     move: plan.move, aim: plan.aim, meleePressed: plan.melee, spearPressed: plan.spear, dashPressed: plan.dash,
-    skill1Pressed: plan.bolt, skill2Pressed: plan.seal,
+    skill1Pressed: plan.q, skill2Pressed: plan.e,
   };
 }

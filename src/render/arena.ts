@@ -10,8 +10,16 @@ import { CFG } from '../sim/config';
 import type { RoomGeom } from '../sim/geom';
 import type { Vec } from '../sim/types';
 import { PAL } from './palette';
+import { drawHubFloor } from './hubfloor';
 
-export type RoomKind = 'bell' | 'chains' | 'furnaces' | 'altar';
+export type RoomKind = 'bell' | 'chains' | 'furnaces' | 'altar' | 'hub' | 'crypt';
+
+/** Paleta camerei (caldă pentru turnătorie / piață, rece pentru Criptă). */
+interface Theme { floor: number; floorAlt: number; floorLine: number; soot: number; wall: number; wallLight: number; brick: number; trim: number; trimHi: number }
+const WARM: Theme = { floor: PAL.floor, floorAlt: PAL.floorAlt, floorLine: PAL.floorLine, soot: PAL.soot, wall: PAL.wall, wallLight: PAL.wallLight, brick: PAL.brick, trim: PAL.bronzeDark, trimHi: PAL.bronzeHot };
+const COLD: Theme = { floor: PAL.cryptFloor, floorAlt: PAL.cryptFloorAlt, floorLine: PAL.cryptLine, soot: PAL.cryptSoot, wall: PAL.cryptWall, wallLight: PAL.cryptWallLight, brick: 0x0a0b12, trim: 0x4a4f6e, trimHi: 0x8e96c8 };
+const HUBT: Theme = { ...WARM, floor: 0x40342c, floorAlt: 0x4d3f35, wall: 0x241c17, wallLight: 0x35291f };
+let TH: Theme = WARM;
 type G = Phaser.GameObjects.Graphics;
 
 const WALL_H = 150;
@@ -27,15 +35,17 @@ const mix = (c1: number, c2: number, t: number) => {
 };
 
 /** Ce fel de cameră e geometria dată (id-ul camerei din expediție are prioritate când e cunoscut). */
-export function roomKindOf(geom: RoomGeom, roomId?: string): RoomKind {
+export function roomKindOf(geom: RoomGeom, roomId?: string, opts: { hub?: boolean; dungeonId?: string } = {}): RoomKind {
+  if (opts.hub || roomId === 'hub') return 'hub';
+  if (/crypt|cript|echo|ecou/i.test(`${roomId ?? ''} ${opts.dungeonId ?? ''}`) || geom.obstacles.some(o => o.kind === 'conductor')) return 'crypt';
   if (roomId === 'chains' || roomId === 'furnaces' || roomId === 'altar' || roomId === 'bell') return roomId;
   if (geom.shape.type === 'circle') return geom.obstacles.some(o => o.kind === 'altar') ? 'altar' : 'bell';
   return geom.obstacles.some(o => o.kind === 'furnace') ? 'furnaces' : 'chains';
 }
 
 /** Starea ultimei camere desenate, folosită de stratul animat (străluciri). */
-const cur: { kind: RoomKind; mouths: Vec[]; lamps: Vec[]; channels: Channel[]; seams: Vec[][]; altar: Vec | null; R: number } =
-  { kind: 'bell', mouths: [], lamps: [], channels: [], seams: [], altar: null, R: CFG.arena.radius };
+const cur: { kind: RoomKind; mouths: Vec[]; lamps: Vec[]; candles: Vec[]; windows: Vec[]; channels: Channel[]; seams: Vec[][]; altar: Vec | null; R: number } =
+  { kind: 'bell', mouths: [], lamps: [], candles: [], windows: [], channels: [], seams: [], altar: null, R: CFG.arena.radius };
 
 function wallHeight(a: number): number {
   const back = -(Math.cos(a) + Math.sin(a)) / Math.SQRT2; // 1 în spate, -1 în față
@@ -102,7 +112,8 @@ function hangChain(g: G, x: number, yTop: number, len: number, hook = true) {
 
 // ------------------------------------------------------------------------------------------------- general
 export function drawStatic(g: G, geom: RoomGeom, kind: RoomKind) {
-  cur.kind = kind; cur.mouths = []; cur.lamps = []; cur.channels = []; cur.seams = []; cur.altar = null;
+  TH = kind === 'crypt' ? COLD : kind === 'hub' ? HUBT : WARM;
+  cur.kind = kind; cur.mouths = []; cur.lamps = []; cur.candles = []; cur.windows = []; cur.channels = []; cur.seams = []; cur.altar = null;
   const al = geom.obstacles.find(o => o.kind === 'altar');
   if (al) cur.altar = { x: al.pos.x, y: al.pos.y };
   if (geom.shape.type === 'circle') drawCircleRoom(g, geom, geom.shape.r, kind);
@@ -113,7 +124,7 @@ export function drawStatic(g: G, geom: RoomGeom, kind: RoomKind) {
 function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
   cur.R = R;
   const isBell = kind === 'bell';
-  g.fillStyle(PAL.soot, 1); poly(g, ringPts(R + 60)); g.fillPath();
+  g.fillStyle(TH.soot, 1); poly(g, ringPts(R + 60)); g.fillPath();
 
   // Fața exterioară a parapetului din față.
   for (let i = 0; i < 72; i++) {
@@ -125,7 +136,7 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
   }
 
   // Podea.
-  g.fillStyle(PAL.floor, 1); poly(g, ringPts(R)); g.fillPath();
+  g.fillStyle(TH.floor, 1); poly(g, ringPts(R)); g.fillPath();
   const T = 60, N = Math.ceil(R / T);
   for (let ix = -N; ix < N; ix++) {
     for (let iy = -N; iy < N; iy++) {
@@ -133,13 +144,13 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
       const corners = [[x0, y0], [x0 + T, y0], [x0 + T, y0 + T], [x0, y0 + T]];
       if (corners.some(([x, y]) => Math.hypot(x, y) > R - 4)) continue;
       const h = hash(ix, iy);
-      g.fillStyle(h < 0.35 ? PAL.floorAlt : PAL.floor, 1);
+      g.fillStyle(h < 0.35 ? TH.floorAlt : TH.floor, 1);
       const q = corners.map(([x, y], k) => S(x + (k === 0 || k === 3 ? 1.5 : -1.5), y + (k < 2 ? 1.5 : -1.5)));
       g.beginPath(); g.moveTo(q[0].x, q[0].y); g.lineTo(q[1].x, q[1].y); g.lineTo(q[2].x, q[2].y); g.lineTo(q[3].x, q[3].y); g.closePath(); g.fillPath();
       if (h > 0.82) { const p = S(x0 + T * 0.5, y0 + T * 0.5); g.fillStyle(0x000000, 0.22); g.fillEllipse(p.x, p.y, 70 * h, 32 * h); }
     }
   }
-  g.lineStyle(1.5, PAL.floorLine, 0.8);
+  g.lineStyle(1.5, TH.floorLine, 0.8);
   for (let x = -N * T; x <= N * T; x += T) {
     const h = Math.sqrt(Math.max(0, R * R - x * x));
     const a = S(x, -h), b = S(x, h); g.lineBetween(a.x, a.y, b.x, b.y);
@@ -166,7 +177,7 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
     g.lineStyle(10, 0x0c0908, 1); poly(g, ringPts(BR + 34)); g.strokePath();
     g.lineStyle(5, 0x6e2f10, 1); poly(g, ringPts(BR + 34)); g.strokePath();
     g.lineStyle(2, PAL.lavaCore, 0.5); poly(g, ringPts(BR + 34)); g.strokePath();
-  } else {
+  } else if (kind === 'altar') {
     // Altarul Runelor: inele gravate, glife și raze spre altar.
     const c = cur.altar ?? { x: 0, y: 0 };
     const ringW = (r: number, cx: number, cy: number, w: number, col: number, a: number) => {
@@ -200,17 +211,17 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
     const h0 = wallHeight(a0), h1 = wallHeight(a1), r = R + 12;
     const b0 = S(Math.cos(a0) * r, Math.sin(a0) * r), b1 = S(Math.cos(a1) * r, Math.sin(a1) * r);
     const shade = 0.5 + 0.5 * Math.sin(((i + 0.5) / SEG) * Math.PI);
-    g.fillStyle(mix(PAL.wall, PAL.wallLight, shade), 1);
+    g.fillStyle(mix(TH.wall, TH.wallLight, shade), 1);
     g.beginPath(); g.moveTo(b0.x, b0.y); g.lineTo(b1.x, b1.y); g.lineTo(b1.x, b1.y - h1); g.lineTo(b0.x, b0.y - h0); g.closePath(); g.fillPath();
-    g.lineStyle(1, PAL.brick, 0.85);
+    g.lineStyle(1, TH.brick, 0.85);
     const courses = 7;
     for (let k = 1; k < courses; k++) {
       const f = k / courses;
       g.lineBetween(b0.x, b0.y - h0 * f, b1.x, b1.y - h1 * f);
       if ((i + k) % 2 === 0) { const f2 = (k + 1) / courses; g.lineBetween(b0.x, b0.y - h0 * f, b0.x, b0.y - h0 * f2); }
     }
-    g.lineStyle(4, PAL.soot, 1); g.lineBetween(b0.x, b0.y - h0, b1.x, b1.y - h1);
-    g.lineStyle(1.5, PAL.bronzeDark, 0.7); g.lineBetween(b0.x, b0.y - h0 - 3, b1.x, b1.y - h1 - 3);
+    g.lineStyle(4, TH.soot, 1); g.lineBetween(b0.x, b0.y - h0, b1.x, b1.y - h1);
+    g.lineStyle(1.5, TH.trim, 0.7); g.lineBetween(b0.x, b0.y - h0 - 3, b1.x, b1.y - h1 - 3);
   }
   for (let i = 0; i <= SEG; i += 8) {
     const a = Math.PI * 0.75 + (i / SEG) * Math.PI;
@@ -223,6 +234,11 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
       const r = R + 12, p = S(Math.cos(a) * r, Math.sin(a) * r), h = wallHeight(a);
       furnaceMouth(g, p.x, p.y, h * 0.55);
       cur.mouths.push({ x: p.x, y: p.y - h * 0.32 });
+    });
+  } else if (kind === 'crypt') {
+    [3.5, 3.95, 4.4, 4.85, 5.3, 5.78].forEach(a => {
+      const r = R + 12, p = S(Math.cos(a) * r, Math.sin(a) * r), h = wallHeight(a);
+      niche(g, p.x, p.y, h * 0.62); cur.candles.push({ x: p.x, y: p.y - h * 0.2 });
     });
   } else {
     // Nișe cu torțe de bronz.
@@ -248,10 +264,26 @@ function drawCircleRoom(g: G, geom: RoomGeom, R: number, kind: RoomKind) {
 }
 
 function buttress(g: G, x: number, y: number, h: number) {
-  g.fillStyle(0x0e0a08, 1); g.fillRect(x - 9, y - h, 18, h);
-  g.fillStyle(0x2c231d, 1); g.fillRect(x - 9, y - h, 4, h);
-  g.fillStyle(0x0e0a08, 1); g.fillRect(x - 13, y - h - 6, 26, 8);
-  g.fillStyle(PAL.bronzeDark, 1); g.fillRect(x - 10, y - h * 0.4, 20, 4); g.fillRect(x - 10, y - h * 0.75, 20, 4);
+  const cold = TH.floor === PAL.cryptFloor;
+  g.fillStyle(cold ? 0x07080e : 0x0e0a08, 1); g.fillRect(x - 9, y - h, 18, h);
+  g.fillStyle(cold ? 0x3a4060 : 0x2c231d, 1); g.fillRect(x - 9, y - h, 4, h);
+  g.fillStyle(cold ? 0x07080e : 0x0e0a08, 1); g.fillRect(x - 13, y - h - 6, 26, 8);
+  g.fillStyle(TH.trim, 1); g.fillRect(x - 10, y - h * 0.4, 20, 4); g.fillRect(x - 10, y - h * 0.75, 20, 4);
+}
+
+/** Nișă boltită în zidul Criptei, cu oase și un sfeșnic (lumânarea verzuie e desenată în stratul animat). */
+function niche(g: G, x: number, y: number, ht: number) {
+  const w = 24;
+  g.fillStyle(0x04050a, 1);
+  g.beginPath(); g.moveTo(x - w, y - 4); g.lineTo(x - w, y - ht * 0.7); g.arc(x, y - ht * 0.7, w, Math.PI, 0, false); g.lineTo(x + w, y - 4); g.closePath(); g.fillPath();
+  g.fillStyle(0x10131f, 1);
+  g.beginPath(); g.moveTo(x - w + 5, y - 4); g.lineTo(x - w + 5, y - ht * 0.7); g.arc(x, y - ht * 0.7, w - 5, Math.PI, 0, false); g.lineTo(x + w - 5, y - 4); g.closePath(); g.fillPath();
+  g.lineStyle(3, 0x4a4f6e, 1); g.beginPath(); g.arc(x, y - ht * 0.7, w + 2, Math.PI, 0, false); g.strokePath();
+  // Cranii și oase în nișă.
+  g.fillStyle(PAL.boneDark, 1); g.fillCircle(x - 8, y - 12, 6); g.fillCircle(x + 7, y - 10, 5);
+  g.fillStyle(PAL.bone, 1); g.fillCircle(x - 8, y - 13, 5); g.fillCircle(x + 7, y - 11, 4);
+  g.fillStyle(0x05060a, 1); g.fillRect(x - 11, y - 14, 3, 3); g.fillRect(x - 6, y - 14, 3, 3); g.fillRect(x + 4, y - 12, 2.5, 2.5); g.fillRect(x + 8, y - 12, 2.5, 2.5);
+  g.lineStyle(3, PAL.bone, 1); g.lineBetween(x - 16, y - 4, x + 14, y - 6);
 }
 
 function furnaceMouth(g: G, x: number, y: number, ht: number) {
@@ -276,17 +308,17 @@ function wallRun(g: G, a: Vec, b: Vec, H: number, seed: number) {
   for (let i = 0; i < n; i++) {
     const p0 = S(lerp(a.x, b.x, i / n), lerp(a.y, b.y, i / n)), p1 = S(lerp(a.x, b.x, (i + 1) / n), lerp(a.y, b.y, (i + 1) / n));
     const sh = 0.25 + 0.5 * hash(i, seed);
-    g.fillStyle(mix(PAL.wall, PAL.wallLight, sh), 1);
+    g.fillStyle(mix(TH.wall, TH.wallLight, sh), 1);
     g.beginPath(); g.moveTo(p0.x, p0.y); g.lineTo(p1.x, p1.y); g.lineTo(p1.x, p1.y - H); g.lineTo(p0.x, p0.y - H); g.closePath(); g.fillPath();
-    g.lineStyle(1, PAL.brick, 0.85);
+    g.lineStyle(1, TH.brick, 0.85);
     const courses = 7;
     for (let k = 1; k < courses; k++) {
       const f = k / courses;
       g.lineBetween(p0.x, p0.y - H * f, p1.x, p1.y - H * f);
       if ((i + k) % 2 === 0) g.lineBetween(lerp(p0.x, p1.x, 0.5), lerp(p0.y, p1.y, 0.5) - H * f, lerp(p0.x, p1.x, 0.5), lerp(p0.y, p1.y, 0.5) - H * (k + 1) / courses);
     }
-    g.lineStyle(4, PAL.soot, 1); g.lineBetween(p0.x, p0.y - H, p1.x, p1.y - H);
-    g.lineStyle(1.5, PAL.bronzeDark, 0.7); g.lineBetween(p0.x, p0.y - H - 3, p1.x, p1.y - H - 3);
+    g.lineStyle(4, TH.soot, 1); g.lineBetween(p0.x, p0.y - H, p1.x, p1.y - H);
+    g.lineStyle(1.5, TH.trim, 0.7); g.lineBetween(p0.x, p0.y - H - 3, p1.x, p1.y - H - 3);
     // Pată de funingine la baza zidului.
     g.fillStyle(0x000000, 0.18); g.fillRect(Math.min(p0.x, p1.x), Math.min(p0.y, p1.y) - 16, Math.abs(p1.x - p0.x), 16 + Math.abs(p1.y - p0.y));
   }
@@ -294,7 +326,7 @@ function wallRun(g: G, a: Vec, b: Vec, H: number, seed: number) {
 
 function drawRectRoom(g: G, geom: RoomGeom, hw: number, hh: number, kind: RoomKind) {
   const ex = 60;
-  g.fillStyle(PAL.soot, 1); worldPoly(g, [{ x: -hw - ex, y: -hh - ex }, { x: hw + ex, y: -hh - ex }, { x: hw + ex, y: hh + ex }, { x: -hw - ex, y: hh + ex }]); g.fillPath();
+  g.fillStyle(TH.soot, 1); worldPoly(g, [{ x: -hw - ex, y: -hh - ex }, { x: hw + ex, y: -hh - ex }, { x: hw + ex, y: hh + ex }, { x: -hw - ex, y: hh + ex }]); g.fillPath();
 
   // Fața exterioară a parapetului din față (laturile x = hw și y = hh).
   const face = (a: Vec, b: Vec, seed: number) => {
@@ -309,7 +341,7 @@ function drawRectRoom(g: G, geom: RoomGeom, hw: number, hh: number, kind: RoomKi
   face({ x: -hw, y: hh + 12 }, { x: hw + 12, y: hh + 12 }, 1);
 
   // Podea.
-  g.fillStyle(PAL.floor, 1); worldPoly(g, [{ x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh }]); g.fillPath();
+  g.fillStyle(TH.floor, 1); worldPoly(g, [{ x: -hw, y: -hh }, { x: hw, y: -hh }, { x: hw, y: hh }, { x: -hw, y: hh }]); g.fillPath();
   const T = 60, c = (v: number, m: number) => Math.max(-m, Math.min(m, v));
   const nx = Math.ceil(hw / T), ny = Math.ceil(hh / T);
   for (let ix = -nx; ix < nx; ix++) {
@@ -317,17 +349,35 @@ function drawRectRoom(g: G, geom: RoomGeom, hw: number, hh: number, kind: RoomKi
       const x0 = ix * T, y0 = iy * T, h = hash(ix, iy);
       const xa = c(x0 + 1.5, hw), xb = c(x0 + T - 1.5, hw), ya = c(y0 + 1.5, hh), yb = c(y0 + T - 1.5, hh);
       if (xb - xa < 4 || yb - ya < 4) continue;
-      let col = h < 0.35 ? PAL.floorAlt : PAL.floor;
+      let col = h < 0.35 ? TH.floorAlt : TH.floor;
       if (kind === 'chains' && Math.abs(y0 + T / 2) < 100) col = mix(col, 0x1b1512, 0.35);
       if (kind === 'furnaces') col = mix(col, 0x120e0c, Math.max(0, 0.5 - (y0 + hh) / (hh * 2.4)));
       g.fillStyle(col, 1); worldPoly(g, [{ x: xa, y: ya }, { x: xb, y: ya }, { x: xb, y: yb }, { x: xa, y: yb }]); g.fillPath();
       if (h > 0.82) { const p = S(x0 + T * 0.5, y0 + T * 0.5); g.fillStyle(0x000000, 0.22); g.fillEllipse(p.x, p.y, 70 * h, 32 * h); }
     }
   }
-  g.lineStyle(1.5, PAL.floorLine, 0.8);
+  g.lineStyle(1.5, TH.floorLine, 0.8);
   for (let x = -nx * T; x <= nx * T; x += T) if (Math.abs(x) <= hw) { const a = S(x, -hh), b = S(x, hh); g.lineBetween(a.x, a.y, b.x, b.y); }
   for (let y = -ny * T; y <= ny * T; y += T) if (Math.abs(y) <= hh) { const a = S(-hw, y), b = S(hw, y); g.lineBetween(a.x, a.y, b.x, b.y); }
 
+  if (kind === 'hub') drawHubFloor(g);
+  if (kind === 'crypt') {
+    // Dale crăpate, oase risipite, o dungă de rune reci spre adâncime.
+    g.fillStyle(0x07080e, 0.5); worldPoly(g, [{ x: -hw + 30, y: -22 }, { x: hw - 30, y: -22 }, { x: hw - 30, y: 22 }, { x: -hw + 30, y: 22 }]); g.fillPath();
+    for (let x = -hw + 60; x < hw - 40; x += 52) { const p = S(x, 0), q = S(x + 18, 0); g.lineStyle(2, 0x8e96c8, 0.35); g.lineBetween(p.x, p.y - 2, q.x, q.y + 2); g.lineStyle(1.5, 0x8e96c8, 0.2); g.strokeEllipse(p.x + 9, p.y, 18, 9); }
+    for (let k = 0; k < 14; k++) {
+      const pts: Vec[] = []; let x = -hw + 60 + hash(k, 11) * (hw * 2 - 120), y = -hh + 40 + hash(k, 12) * (hh * 2 - 80);
+      for (let i = 0; i < 4; i++) { pts.push({ x, y }); x += (hash(k, i + 20) - 0.5) * 80; y += (hash(k, i + 30) - 0.5) * 60; }
+      const sp = pts.map(p => S(p.x, p.y));
+      g.lineStyle(2.5, 0x07080e, 0.7); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
+    }
+    for (let k = 0; k < 16; k++) { // oase
+      const s = S(-hw + 50 + hash(k, 41) * (hw * 2 - 100), -hh + 50 + hash(k, 42) * (hh * 2 - 100)), a = hash(k, 43) * 3;
+      g.lineStyle(4, 0x05060a, 0.6); g.lineBetween(s.x - 9 * Math.cos(a), s.y - 4 * Math.sin(a), s.x + 9 * Math.cos(a), s.y + 4 * Math.sin(a));
+      g.lineStyle(2.4, PAL.bone, 0.75); g.lineBetween(s.x - 9 * Math.cos(a), s.y - 4 * Math.sin(a), s.x + 9 * Math.cos(a), s.y + 4 * Math.sin(a));
+      if (k % 4 === 0) { g.fillStyle(0x05060a, 0.7); g.fillCircle(s.x + 3, s.y + 2, 6); g.fillStyle(PAL.bone, 0.85); g.fillCircle(s.x + 3, s.y + 1, 4.5); }
+    }
+  }
   if (kind === 'chains') {
     // Cărare de fier: plăci cu nituri de la intrare spre poartă, și lanțuri târâte pe podea.
     g.fillStyle(0x0c0908, 0.8); worldPoly(g, [{ x: -hw + 30, y: -26 }, { x: hw - 30, y: -26 }, { x: hw - 30, y: 26 }, { x: -hw + 30, y: 26 }]); g.fillPath();
@@ -370,6 +420,28 @@ function drawRectRoom(g: G, geom: RoomGeom, hw: number, hh: number, kind: RoomKi
       furnaceMouth(g, p.x, p.y, 120); cur.mouths.push({ x: p.x, y: p.y - 40 });
       g.fillStyle(0x0a0706, 1); g.fillRect(p.x - 12, p.y - H - 40, 24, 46); // coș
     }
+  } else if (kind === 'crypt') {
+    // Nișe boltite în zidurile din spate, cu oase și lumânări verzui; arcade de piatră rece între contraforți.
+    for (let y = -hh + 95; y < hh - 60; y += 190) { const p = S(-hw - o, y); niche(g, p.x, p.y, H * 0.62); cur.candles.push({ x: p.x, y: p.y - 26 }); }
+    for (let x = -hw + 190 - o + 95; x < hw - 60; x += 190) { const p = S(x, -hh - o); niche(g, p.x, p.y, H * 0.62); cur.candles.push({ x: p.x, y: p.y - 26 }); }
+    for (let x = -hw + 190 - o; x < hw - 100; x += 190) {
+      const p0 = S(x, -hh - o), p1 = S(x + 190, -hh - o);
+      g.lineStyle(5, 0x07080e, 1); g.beginPath(); g.moveTo(p0.x, p0.y - H + 6); g.lineTo((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - H + 40); g.lineTo(p1.x, p1.y - H + 6); g.strokePath();
+      g.lineStyle(1.5, 0x4a4f6e, 0.9); g.beginPath(); g.moveTo(p0.x, p0.y - H + 3); g.lineTo((p0.x + p1.x) / 2, (p0.y + p1.y) / 2 - H + 37); g.lineTo(p1.x, p1.y - H + 3); g.strokePath();
+    }
+  } else if (kind === 'hub') {
+    // Piața: lanțuri între contraforți (ca în turnătorie), lămpi de bronz pe zid.
+    for (let x = -hw + 190 - o; x < hw - 100; x += 190) {
+      const p0 = S(x, -hh - o), p1 = S(x + 190, -hh - o);
+      if (x + 190 <= hw + 1) swag(g, p0.x, p0.y - H + 12, p1.x, p1.y - H + 12, 46, PAL.chainDeco, 1.25);
+    }
+    for (let y = -hh + 190 - o; y < hh - 100; y += 190) {
+      const p0 = S(-hw - o, y), p1 = S(-hw - o, y + 190);
+      swag(g, p0.x, p0.y - H + 12, p1.x, p1.y - H + 12, 46, PAL.chainDeco, 1.25);
+    }
+    for (const q of [{ x: -hw * 0.6, y: -hh - o }, { x: hw * 0.1, y: -hh - o }, { x: hw * 0.7, y: -hh - o }, { x: -hw - o, y: -hh * 0.55 }, { x: -hw - o, y: hh * 0.3 }]) {
+      const s = S(q.x, q.y); sconce(g, s.x, s.y - H * 0.45); cur.lamps.push({ x: s.x, y: s.y - H * 0.45 - 12 });
+    }
   } else {
     // Lanțuri suspendate între contraforți, cârlige și două lămpi.
     for (let x = -hw + 190 - o; x < hw - 100; x += 190) {
@@ -401,6 +473,12 @@ export function drawAnim(g: G, time: number) {
     g.fillStyle(0xff7a1a, 0.10 * f); g.fillEllipse(p.x, p.y + 10, 150, 90);
     g.fillStyle(0xffa23a, 0.14 * f); g.fillEllipse(p.x, p.y + 6, 62, 70);
     g.fillStyle(0xffd27a, 0.18 * f); g.fillEllipse(p.x, p.y + 12, 26, 34);
+  });
+  cur.candles.forEach((p, i) => {
+    const f = 0.7 + 0.3 * Math.sin(time * 6.5 + i * 2.1) + 0.12 * Math.sin(time * 17 + i * 3);
+    g.fillStyle(PAL.candle, 0.08 * f); g.fillEllipse(p.x, p.y + 4, 130, 90);
+    g.fillStyle(PAL.candle, 0.3 * f); g.fillCircle(p.x, p.y, 6);
+    g.fillStyle(0xffffff, 0.35 * f); g.fillCircle(p.x, p.y, 2.5);
   });
   cur.lamps.forEach((p, i) => {
     const f = 0.8 + 0.2 * Math.sin(time * 7 + i * 2.3) + 0.08 * Math.sin(time * 19 + i);

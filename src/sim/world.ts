@@ -383,8 +383,8 @@ function updateProjectiles(w: World, dt: number) {
 function updatePickups(w: World, dt: number) {
   for (const p of w.pickups) {
     p.t += dt;
-    // Cel mai apropiat erou viu „atrage” globul.
-    const pl = w.nearestPlayer(p.pos);
+    // Cel mai apropiat erou viu „atrage” globul; un drop personal (gear) îl ridică doar proprietarul.
+    const pl = p.kind === 'gear' && p.owner ? (w.player(p.owner) ?? w.nearestPlayer(p.pos)) : w.nearestPlayer(p.pos);
     const h = pl.hero;
     const d = dist(p.pos, h.pos);
     if (p.kind === 'heal' && d < 120 && p.t > 0.4 && h.alive) {

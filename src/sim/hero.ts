@@ -3,6 +3,7 @@ import { CFG } from './config';
 import { dirTo, dist, dot, len, norm, sub } from './math';
 import type { InputState } from './types';
 import { damageEnemy, type World } from './world';
+import { gearOf } from './skills';
 
 export function updateHero(w: World, input: InputState, dt: number) {
   const h = w.hero;
@@ -35,7 +36,7 @@ export function updateHero(w: World, input: InputState, dt: number) {
     const md = len(input.move) > 0.1 ? norm(input.move) : { ...h.facing };
     h.dashDir = md;
     h.dashT = C.dashTime;
-    h.dashCd = C.dashCd;
+    h.dashCd = C.dashCd * gearOf(w.cur).dashCdMul;
     h.dashBuf = 0;
     h.meleeSwing = 0;
     h.invuln = Math.max(h.invuln, C.dashInvuln);
@@ -48,12 +49,12 @@ export function updateHero(w: World, input: InputState, dt: number) {
     h.vel.y = h.dashDir.y * C.dashSpeed;
     if (h.dashT <= 0) {
       // Ieșire fluidă: păstrăm viteza de mers pe direcția eschivei, nu frânăm brusc din 900.
-      const keep = C.speed * C.dashExit * h.speedMul;
+      const keep = C.speed * gearOf(w.cur).moveSpeedMul * C.dashExit * h.speedMul;
       h.vel.x = h.dashDir.x * keep; h.vel.y = h.dashDir.y * keep;
     }
   } else {
     const swingMul = h.meleeSwing > 0 ? M.swingSlow : 1;
-    const max = C.speed * h.speedMul * swingMul;
+    const max = C.speed * gearOf(w.cur).moveSpeedMul * h.speedMul * swingMul;
     const tx = input.move.x * max, ty = input.move.y * max;
     const moving = len(input.move) > 0.1;
     const a = (moving ? C.accel : C.decel) * dt;
@@ -91,7 +92,7 @@ function melee(w: World) {
   const range = finisher ? M.finisherRange : M.range;
   const arc = finisher ? M.finisherArcDeg : M.arcDeg;
   const cosHalf = Math.cos((arc / 2) * Math.PI / 180);
-  const dmg = (withSpear ? M.damage : M.damageNoSpear)[step];
+  const dmg = (withSpear ? M.damage : M.damageNoSpear)[step] * gearOf(w.cur).meleeDamageMul;
   let landed = false;
   for (const e of w.enemies) {
     if (!e.alive) continue;

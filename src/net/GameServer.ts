@@ -9,11 +9,14 @@
 // profilul; fără stocare (gazda room / solo în browser) trimite doar acordarea, iar clientul o aplică în propriul db
 // (applyReward e idempotent). Tot aici: seriile de expediții (SeriesState) și operațiile de refugiu (Node).
 import { World, emptyInput } from '../sim/world';
-import { DEFAULT_BOT_PREFS, NO_GEAR, type BotPrefs, type ControlMode, type InputState, type ModId, type PlayerLoadout, type RuneId } from '../sim/types';
+import * as director from '../sim/director';
+import { HUB } from '../sim/hub';
+import { DEFAULT_BOT_PREFS, NO_GEAR, type BotPrefs, type ControlMode, type GameEvent, type InputState, type ModId, type PlayerLoadout, type RuneId, type SkillId } from '../sim/types';
 import {
-  applyReward, buildReward, equip as equipItem, loadoutOf, newProfile, normalizeProfile, reborn as doReborn, unequip as unequipSlot,
-  type ItemSlot, type Profile,
+  FIRST_DROP_BASE, applyReward, buildReward, canStart, firstDropId, grantItem, hasPlayed, loadoutOf, newProfile, normalizeProfile, reborn as doReborn,
+  sanitizeRun, unlockSkill, type Difficulty, type Profile, type RunSummary, type Unlocks,
 } from '../profile/progression';
+import { PROFILE_OPS, applyOp } from '../profile/ops';
 import type { SeriesState } from '../profile/service';
 import type { ProfileStore } from '../profile/store';
 import { loadoutFromSummary, sanitizePrefs, sanitizeSummary } from '../profile/summary';
@@ -67,7 +70,16 @@ interface Member {
   botPrefs: BotPrefs;
   /** Modul de control păstrat între expediții (restart). */
   mode: ControlMode;
+  /** Deblocările personajului (validarea pornirii unei expediții; cu stocare se citesc din profil). */
+  unlocks: Unlocks;
+  /** A încheiat cel puțin o expediție (intrarea în partidă duce în piață). */
+  played: boolean;
+  /** Prima piesă simplă a fost deja acordată. */
+  firstDrop: boolean;
 }
+
+/** Expediția curentă a partidei (alegerea de la poartă); implicit prima: Turnătoria, normal. */
+export interface ExpeditionConfig { dungeonId: string; difficulty: Difficulty; branch: boolean }
 
 export function defaultSeries(): SeriesState {
   return { total: 1, index: 1, accepted: {}, active: false, stopAfterCurrent: false, nextIn: 0 };
@@ -113,6 +125,12 @@ export class Match {
   pauseLeft = -1;
   seriesSent = '';
   resendT = 0;
+  /** Expediția în curs / următoarea (din poartă; seriile Auto o repetă fără vizite în piață). */
+  exp: ExpeditionConfig = { dungeonId: 'foundry', difficulty: 'normal', branch: false };
+  /** Ramificațiile terminate în expediția curentă (elită / provocare) — intră în recompensă. */
+  branchDone = new Set<'elite' | 'challenge'>();
+  /** pid → dropul personal al primei piese: false = pe jos, true = ridicat și acordat. */
+  drops = new Map<string, boolean>();
 
   constructor(public code: string, public solo: boolean, private seedFn: () => number) {
     this.world = new World(this.seedFn(), { players: [] as { id: string; name: string }[] });
@@ -141,13 +159,17 @@ export class Match {
     }
     this.gen++;
     this.grants.clear();
+    this.branchDone.clear();
+    this.drops.clear();
   }
 
-  collectEvents() {
+  /** Golește evenimentele World, le pune în coada fiecărui client și le întoarce (serverul reacționează la ele). */
+  collectEvents(): GameEvent[] {
     const evs = this.world.drainEvents();
-    if (!evs.length) return;
+    if (!evs.length) return evs;
     const enc = evs.map(e => { const n = ++this.evN; return { n, enc: this.enc.encodeEvent(e, n) }; });
     for (const c of this.clients) c.evQueue.push(...enc);
+    return evs;
   }
 }
 
@@ -255,7 +277,7 @@ export class GameServer {
       m.tick++;
       if (w.over && m.settledGen !== m.gen) this.settle(m);
       this.tickSeries(m, dt);
-      m.collectEvents();
+      this.onEvents(m, m.collectEvents());
       let base: WireSnapshot | null = null;
       for (const c of m.clients) {
         c.sinceSnap++;
@@ -308,7 +330,7 @@ export class GameServer {
     let snap = build(evs);
     if (max && jsonBytes(snap) > max) {
       // Prea mare pentru transport (room: 4 KiB): întâi renunțăm la evenimentele cosmetice, apoi la jarul vechi.
-      const important = new Set(['phase', 'message', 'kill', 'modChosen', 'heroHurt', 'pickup', 'playerJoined']);
+      const important = new Set(['phase', 'message', 'kill', 'modChosen', 'heroHurt', 'pickup', 'playerJoined', 'interact', 'skillUnlocked', 'skillEquipped', 'roomEnter', 'branchDone', 'expeditionComplete', 'drop']);
       const typeOf = (e: WireEv) => { const a = e.enc as unknown[]; const keys = m.enc.schemas[a[0] as number]; const i = keys.indexOf('type'); return String(a[i + 1]); };
       evs = evs.filter(e => important.has(typeOf(e)));
       snap = build(evs);
@@ -370,8 +392,7 @@ export class GameServer {
       case 'act': {
         const args = Array.isArray(msg.args) ? msg.args.filter(a => ['string', 'number', 'boolean'].includes(typeof a)).slice(0, 4) : [];
         const fn = String(msg.fn);
-        const act = ACTS[fn];
-        if (act && ACT_WHITELIST.includes(fn)) { try { act(m.world, mem.pid, args); } catch { /* argument invalid: ignorat */ } }
+        if (ACT_WHITELIST.includes(fn)) { try { this.onAct(m, mem, fn, args); } catch { /* argument invalid: ignorat */ } }
         return;
       }
       case 'series': return this.onSeries(m, mem, msg);
@@ -398,6 +419,7 @@ export class GameServer {
     if (m.world.over && m.settledGen !== m.gen) this.settle(m);
     for (const mem of m.members) this.refreshLoadout(mem);
     m.restart();
+    this.beginExpedition(m);
     m.pauseLeft = -1;
     m.world.drainEvents();
     for (const c of m.clients) { c.evQueue = []; c.evPrev = []; c.sinceSnap = 99; c.schemaSent.clear(); c.worldSent.clear(); }
@@ -421,33 +443,41 @@ export class GameServer {
     // Ce aduce personajul: Node citește profilul din stocare; altfel rezumatul trimis de client.
     let loadout: PlayerLoadout = { permanentRunes: [], gear: { ...NO_GEAR }, level: 1 };
     let botPrefs: BotPrefs = { ...DEFAULT_BOT_PREFS };
+    let info = { unlocks: { nova: false, crypt: false, veteran: {}, branch: {} } as Unlocks, played: false, firstDrop: false };
     const store = this.opts.profiles;
     if (store) {
       const prof = this.loadProfile(charId, name);
       loadout = loadoutOf(prof); botPrefs = { ...prof.botPrefs };
+      info = { unlocks: prof.unlocks, played: hasPlayed(prof), firstDrop: prof.claimed.includes(firstDropId(charId)) };
       this.subscribe(c, charId);
     } else {
       const pf = sanitizeSummary(msg.pf);
-      if (pf) { loadout = loadoutFromSummary(pf); botPrefs = pf.prefs; }
+      if (pf) { loadout = loadoutFromSummary(pf); botPrefs = pf.prefs; info = { unlocks: pf.unlocks, played: pf.played, firstDrop: pf.firstDrop }; }
     }
     let mem = m.members.find(x => x.charId === charId);
-    if (mem && (store || msg.pf)) { mem.loadout = loadout; mem.botPrefs = botPrefs; }
+    if (mem && (store || msg.pf)) { mem.loadout = loadout; mem.botPrefs = botPrefs; Object.assign(mem, info); }
     if (mem) {
       // Reconectare: același erou. O conexiune veche a aceluiași personaj e înlocuită.
       if (mem.conn && mem.conn !== c) { const old = mem.conn; old.member = null; old.match = null; m.clients.delete(old); this.fail(old, 'closed', 'Ai intrat din altă fereastră.'); }
       mem.name = name;
       m.world.addPlayer(mem.pid, name);
+      if (store || msg.pf) m.world.applyLoadout(mem.pid, loadout);
     } else {
       if (m.members.length >= m.maxPlayers) {
         return this.fail(c, 'full', m.solo ? 'Partida e solo.' : `Partida ${m.code} e plină (maximum ${MAX_PLAYERS} jucători).`);
       }
       mem = {
         pid: m.nextPid(), charId, name, conn: null, leftAt: 0, move: { x: 0, y: 0 }, aim: { x: 0, y: 0 },
-        lastSeq: 0, counters: {}, pending: {}, flags: {}, loadout, botPrefs, mode: 'manual',
+        lastSeq: 0, counters: {}, pending: {}, flags: {}, loadout, botPrefs, mode: 'manual', ...info,
       };
       m.members.push(mem);
       if (m.world.over) this.restartMatch(m);
-      else { const p = m.world.addPlayer(mem.pid, name, loadout); p.botPrefs = { ...botPrefs }; }
+      else {
+        const p = m.world.addPlayer(mem.pid, name, loadout); p.botPrefs = { ...botPrefs };
+        // Personaj care a încheiat deja o expediție: intră direct în piață (primul jucător al partidei decide); cel nou-venit apare în piață.
+        if (m.members.length === 1 && info.played && m.world.phase !== 'hub') m.world.enterHub();
+        else if (m.world.phase === 'hub') { p.hero.pos = { x: HUB.spawn.x + p.slot * 70, y: HUB.spawn.y - p.slot * 40 }; p.spear.pos = { ...p.hero.pos }; p.spear.prev = { ...p.hero.pos }; }
+      }
       this.opts.log?.(`${name} a intrat în ${m.code} ca ${mem.pid}`);
     }
     // Contoarele clientului încep de la 0 la fiecare conexiune nouă.
@@ -570,7 +600,7 @@ export class GameServer {
     if (!m.members.every(x => s.accepted[x.pid])) return;
     s.active = true; s.index = 1;
     this.opts.log?.(`serie de ${s.total} expediții pornită în ${m.code}`);
-    if (m.world.over) this.restartMatch(m);
+    if (m.world.over || m.world.phase === 'hub') this.restartMatch(m);
     this.pushSeries(m);
   }
 

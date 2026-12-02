@@ -172,6 +172,13 @@ export interface Hero {
   sealCd?: number;
   boltCdMax?: number;
   sealCdMax?: number;
+  /** Reîncărcarea Novei de gheață / Furtunii (Riven). */
+  novaCd?: number;
+  stormCd?: number;
+  novaCdMax?: number;
+  stormCdMax?: number;
+  /** „Retur încărcat”: următorul Fulger primește un salt suplimentar (HUD). */
+  boltPrimed?: boolean;
 }
 
 export type SpearState = 'held' | 'flying' | 'embedded' | 'returning';
@@ -199,9 +206,19 @@ export interface Spear {
   returnDist: number;
   /** „Cârlig despicat” a agățat deja un inamic în returul curent (un singur cârlig pe retur). */
   hookUsed?: boolean;
+  /** „Suliță aprinsă” (ember_return): returul a traversat un Sigiliu activ — vârful arde (randare). */
+  ignited?: boolean;
 }
 
 export type EnemyKind = 'dummy' | 'grunt' | 'riveter' | 'boss';
+
+/**
+ * Varianta unui inamic (Nyx). Se pastreaza kind-ul de baza (bot/randare vechi merg), iar varianta il specializeaza:
+ * 'echo' (Ecou, grunt), 'clone' (Ecou mic nascut din despicare), 'bellringer' (Clopotarul spectral, riveter),
+ * 'elite' (elita din ramificatie, grunt), 'cantor' (Cantorul orb, boss). ATENTIE: `Enemy.ai` NU ajunge la client (snapshot),
+ * de aceea varianta si legaturile sunt oglindite pe campuri de nivel superior (variant, guardId, guardRadius, aura).
+ */
+export type EnemyVariant = 'echo' | 'clone' | 'bellringer' | 'elite' | 'cantor';
 
 export type Telegraph =
   /** Linie de tragere (Nituitor). locked = direcția nu mai urmărește eroul. */
@@ -241,8 +258,19 @@ export interface Enemy {
   emberCd: number;
   /** Ținta nu primește daune decât de la sulița care se întoarce (manechinele din tutorial). */
   returnOnly: boolean;
-  /** Date suplimentare libere pentru AI. */
+  /** Încetinire (Nova, puls de legătură): fracțiunea de viteză pierdută (0.5 = jumătate) și timpul rămas (s). Vezi enemySpeedMul în skills. */
+  slow?: number;
+  slowT?: number;
+  /** Date suplimentare libere pentru AI (doar pe server). */
   ai: Record<string, number>;
+  /** Varianta (vezi EnemyVariant) — vizibila si pe client. */
+  variant?: EnemyVariant;
+  /** Aliat legat de un Clopotar: id-ul clopotarului (legatura se deseneaza de la acest inamic la el). Lipseste cand nu e legat. */
+  guardId?: number;
+  /** Doar pe Clopotar: raza in care leaga aliatii (px). */
+  guardRadius?: number;
+  /** Raza auriei unui inamic de elita (px); 0/lipsa = fara aura. */
+  aura?: number;
 }
 
 export interface Projectile {
@@ -259,7 +287,9 @@ export type Hazard =
   | { kind: 'ember'; pos: Vec; radius: number; life: number; maxLife: number; owner?: string }
   /** Unda circulară a clopotului. Rănește eroul când banda trece peste el. */
   /** Sigiliu de jar (E): zonă de foc la sol. Rănește orice inamic; `owner` e jucătorul care l-a pus. */
-  | { kind: 'seal'; pos: Vec; radius: number; life: number; maxLife: number; owner: string; explosive: boolean; dmgMul: number; tickCd: number; ext: number }
+  | { kind: 'seal'; pos: Vec; radius: number; life: number; maxLife: number; owner: string; explosive: boolean; dmgMul: number; tickCd: number; ext: number;
+      /** Vatră vie (a proprietarului) / deja folosită; Legătura sigiliului deja declanșată. */
+      hearth?: boolean; hearthUsed?: boolean; bound?: boolean }
   | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean; hitPids?: string[] }
   /**
    * Jet de foc al cuptoarelor (Nyx): dreptunghi from `origin` pe `dir`. Ciclu: idle → warn (telegraph, `t`/`warn` = progres)
@@ -267,12 +297,34 @@ export type Hazard =
    */
   | { kind: 'firejet'; origin: Vec; dir: Vec; length: number; width: number; state: 'idle' | 'warn' | 'fire'; t: number; warn: number; fire: number; damage: number; r: number; maxR: number }
   /** Ciob care cade din clopotul crăpat (Nyx): cerc semnalizat (warn, progres t/warn), apoi impact (rănește), apoi ruină scurtă. */
-  | { kind: 'shard'; pos: Vec; radius: number; state: 'warn' | 'impact'; t: number; warn: number; damage: number; r: number; maxR: number };
+  | { kind: 'shard'; pos: Vec; radius: number; state: 'warn' | 'impact'; t: number; warn: number; damage: number; r: number; maxR: number }
+  /**
+   * ECOU (Cantorul orb, Nyx): repeta traseul unei lovituri dupa o intarziere. `path`: linie = [de la, la] (latime `width`),
+   * cerc = [centru] (raza `radius`). Ciclu: 'mark' (fantoma, `t`/`delay` = progres) -> 'strike' (`strike` secunde, ranește) ->
+   * daca `n < repeats`: din nou 'mark' (`gap`) -> 'strike'. `extra` = ecoul suplimentar din Veteran (traverseaza o ruta de retragere).
+   * Randarea il coloreaza distinct de triunghiul Furtunii.
+   */
+  | { kind: 'echo'; shape: 'line' | 'circle'; path: Vec[]; width: number; radius: number; delay: number; gap: number; strike: number; t: number; state: 'mark' | 'strike'; n: number; repeats: number; damage: number; hit: string[]; extra?: boolean; /** Veteran: calea libera de retragere (polilinie). */ avoid?: Vec[] }
+  /** Sector incins (Turnatorul Veteran): arc de cerc in jurul clopotului. warn (semnalizat) -> hot (ranește la tick) -> dispare. `avoid` = cale de evitare vizibila. */
+  | { kind: 'hot_sector'; center: Vec; rIn: number; rOut: number; a0: number; a1: number; state: 'warn' | 'hot'; t: number; warn: number; life: number; damage: number; tickCd: number; avoid: Vec[] }
+  /** Placa din provocarea de pozitionare: idle -> warn (se aprinde in curand) -> lit (ranește) -> idle. */
+  | { kind: 'plate'; pos: Vec; radius: number; state: 'idle' | 'warn' | 'lit'; t: number; damage: number }
+  /** Nova de gheață (Riven): inel care pornește din erou (`center`) și crește până la maxR; fiecare inamic e lovit o dată. */
+  | { kind: 'nova'; center: Vec; r: number; maxR: number; speed: number; owner: string; dmgMul: number; frozen: boolean; hitIds: number[] }
+  /**
+   * Furtuna celor Trei Fulgere (Riven). stage: 'charge' (contur vizibil, t < delay) → 'arc' (arcul trece rod0→rod1→rod2→rod0,
+   * `edge` = laturi închise 0..3) → 'done' (scoasă). spearReady = sulița proprietarului e înfiptă corect acum (vârful se aprinde);
+   * centerActive = centrul a fost lovit la descărcare (centerPos = poziția suliței).
+   */
+  | { kind: 'storm'; center: Vec; rods: [Vec, Vec, Vec]; t: number; delay: number; stage: 'charge' | 'arc' | 'done'; edge: number;
+      spearOwner: string; owner: string; spearReady: boolean; centerActive?: boolean; centerPos?: Vec; dmgMul: number;
+      eye: boolean; front: boolean; tip: boolean; eyeDone?: boolean; frontDone?: boolean; hitIds: number[] };
 
-export type PickupKind = 'heal' | 'relic';
-export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number }
+/** 'gear' = piesă de echipament personală (doar `owner` o ridică; serverul de partidă o acordă în profil). */
+export type PickupKind = 'heal' | 'relic' | 'gear';
+export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number; /** pid-ul jucătorului pentru care e dropul (kind 'gear'). */ owner?: string }
 
-export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet' | 'bolt' | 'seal' | 'fire' | 'shard';
+export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet' | 'bolt' | 'seal' | 'fire' | 'shard' | 'nova' | 'storm' | 'echo' | 'hot' | 'plate' | 'beam';
 
 export type GameEvent = ({ pid?: string }) & (
   | { type: 'hit'; pos: Vec; amount: number; source: DamageSource; enemyId: number; heavy: boolean; killed: boolean }
@@ -327,7 +379,39 @@ export type GameEvent = ({ pid?: string }) & (
   /** Un ciob a lovit podeaua. */
   | { type: 'shardImpact'; pos: Vec; radius: number }
   /** Jucătorul (pid) și-a ales o rună la altar. */
-  | { type: 'runeChosen'; rune: RuneId });
+  | { type: 'runeChosen'; rune: RuneId }
+  // ── Expediție, etapa 2 (Nyx) ──
+  /** Un ecou a fost lasat pe podea (fantoma apare) / a lovit (dupa intarziere). */
+  | { type: 'echoMark'; pos: Vec; shape: 'line' | 'circle' }
+  | { type: 'echoStrike'; pos: Vec; shape: 'line' | 'circle' }
+  /** Descarcare demonstrativa prin cele trei conductoare (Camera Conductoarelor): `points` = cele trei varfuri. */
+  | { type: 'conductorDischarge'; points: Vec[] }
+  /** Legatura unui aliat cu Clopotarul s-a rupt (tras din raza / clopotar mort). */
+  | { type: 'guardBreak'; pos: Vec; enemyId: number }
+  /** Ramificatia incheiata (elita invinsa / provocarea de pozitionare trecuta): serverul da recompensa. */
+  | { type: 'branchDone'; kind: 'elite' | 'challenge'; pos: Vec }
+  /** Grupul a ales o iesire a ramificatiei. */
+  | { type: 'branchChosen'; kind: 'elite' | 'challenge' }
+  /** Bossul expeditiei a cazut: serverul da recompensa (in plus fata de phase 'victory'). */
+  | { type: 'expeditionComplete'; dungeonId: string; difficulty: 'normal' | 'veteran'; branch?: 'elite' | 'challenge' }
+  // ── Magii noi și efecte de echipament (Riven) ──
+  /** Suprasarcină: încărcătură adăugată (charge 1..2) sau descărcare (burst=true, daune ×3). */
+  | { type: 'overcharge'; pos: Vec; enemyId: number; charge: number; burst: boolean }
+  /** Vatră vie: sigiliul prelungit de o tragere reușită. */
+  | { type: 'hearthExtend'; pos: Vec; add: number }
+  | { type: 'nova'; pos: Vec; radius: number; frozen: boolean }
+  /** Inamic înghețat de Miezul înghețat. */
+  | { type: 'freeze'; pos: Vec; enemyId: number; duration: number }
+  | { type: 'stormPlace'; pos: Vec; rods: Vec[]; delay: number }
+  | { type: 'stormArc'; from: Vec; to: Vec }
+  | { type: 'stormCenter'; pos: Vec; second: boolean }
+  | { type: 'stormFront'; from: Vec; to: Vec; enemyId: number }
+  /** Suliță aprinsă (ember_return). */
+  | { type: 'spearIgnite'; pos: Vec }
+  /** Retur încărcat: Fulger pregătit (consumed=false) / folosit (consumed=true). */
+  | { type: 'boltPrimed'; pos: Vec; consumed: boolean }
+  /** Legătura sigiliului: puls de încetinire în cercul sigiliului. */
+  | { type: 'bindingPulse'; pos: Vec; radius: number });
 
 export interface RunStats {
   time: number;

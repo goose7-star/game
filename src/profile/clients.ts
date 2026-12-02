@@ -7,14 +7,15 @@
 //   local   — localStorage (solo fără server sau când db/user lipsesc): salvat doar în acest browser.
 // La db și local regulile (progression.ts) se aplică în browser cu aceleași funcții pure; recompensele sunt acordate de
 // serverul de partidă (id stabil) și aplicate aici idempotent; rebornul e refuzat cât timp ești într-o expediție.
-import type { BotPrefs, RuneId } from '../sim/types';
+import type { BotPrefs, EffectId, RuneId, SkillId, SkillSlot } from '../sim/types';
 import type { S2C } from '../net/protocol';
 import type { ClientTransport } from '../net/transport';
 import {
-  applyReward, buildReward, equip, newProfile, normalizeProfile, reborn, rebornCheck, unequip,
-  type ItemSlot, type Profile, type RebornCheck,
+  applyReward, buildReward, canStart, grantItem, newProfile, normalizeProfile, reborn, rebornCheck, sanitizeRun, unlockSkill,
+  type Difficulty, type ItemSlot, type OpResult, type Profile, type RebornCheck, type Rarity,
 } from './progression';
-import type { ProfileService, RewardNotice } from './service';
+import { applyOp } from './ops';
+import type { ExpeditionRequest, OpOutcome, ProfileService, RewardNotice } from './service';
 import { sanitizePrefs, summaryOf, type ProfileSummary } from './summary';
 
 /** Ce mai are nevoie sesiunea de la un ProfileService (pe lângă contract). */
@@ -27,6 +28,8 @@ export interface ProfileSink extends ProfileService {
   summary(): ProfileSummary | null;
   /** Spune serviciului dacă jucătorul e într-o expediție în curs (rebornul e refuzat atunci). */
   setBusyCheck(fn: () => boolean): void;
+  /** Sesiunea îi dă serviciului calea către server pentru startExpedition (act `startExpedition`). */
+  setLauncher(fn: ((dungeonId: string, difficulty: Difficulty, seriesN: number) => void) | null): void;
 }
 
 type Listener<T> = (x: T) => void;
@@ -40,10 +43,30 @@ abstract class BaseService implements ProfileSink {
   /** Recompensele deja anunțate în această pagină (o recompensă retrimisă nu se anunță a doua oară). */
   protected announced = new Set<string>();
   protected busy: () => boolean = () => false;
+  protected launcher: ((dungeonId: string, difficulty: Difficulty, seriesN: number) => void) | null = null;
 
   onChange(cb: Listener<Profile>) { this.changeFns.add(cb); return () => { this.changeFns.delete(cb); }; }
   onReward(cb: Listener<RewardNotice>) { this.rewardFns.add(cb); return () => { this.rewardFns.delete(cb); }; }
   setBusyCheck(fn: () => boolean) { this.busy = fn; }
+  setLauncher(fn: ((dungeonId: string, difficulty: Difficulty, seriesN: number) => void) | null) { this.launcher = fn; }
+
+  /** Validare locală (aceeași canStart ca pe server) + cererea către server; serverul validează încă o dată. */
+  async startExpedition(dungeonId: string, difficulty: Difficulty, seriesN = 1): Promise<ExpeditionRequest> {
+    if (!this.profile) return { ok: false, error: 'Profilul nu e încărcat.' };
+    const chk = canStart(this.profile, dungeonId, difficulty);
+    if (!chk.ok) return { ok: false, error: chk.error };
+    if (!this.launcher) return { ok: false, error: 'Nu ești într-o partidă.' };
+    this.launcher(dungeonId, difficulty, Math.max(1, Math.min(10, Math.round(seriesN))));
+    return { ok: true };
+  }
+
+  protected outcome(r: OpResult, extra: Partial<OpOutcome> = {}): OpOutcome {
+    const item = r.applied ? extra.item : undefined;
+    return { profile: r.profile, applied: r.applied && !r.error, ...(r.error ? { error: r.error } : {}), ...(item ? { item } : {}) };
+  }
+
+  /** Piesa cumpărată de ultima operație `buy` (id determinist). */
+  protected boughtItem(p: Profile) { return p.inventory.find(i => i.id === `shop:${p.charId}:${p.shopSeq}`); }
   summary() { return this.profile ? summaryOf(this.profile) : null; }
   rebornCheck(): RebornCheck | null { return this.profile ? rebornCheck(this.profile) : null; }
 
@@ -62,6 +85,12 @@ abstract class BaseService implements ProfileSink {
   abstract ingest(msg: S2C): void;
   abstract equip(itemId: string): Promise<Profile>;
   abstract unequip(slot: ItemSlot): Promise<Profile>;
+  abstract buy(baseId: string): Promise<OpOutcome>;
+  abstract sell(itemId: string): Promise<OpOutcome>;
+  abstract setSkills(skills: Partial<Record<SkillSlot, SkillId>>): Promise<OpOutcome>;
+  abstract setEvolution(skill: SkillId, effect: EffectId | null): Promise<OpOutcome>;
+  abstract claimChoice(rewardId: string, optionId: string): Promise<OpOutcome>;
+  abstract setPursuit(dungeonId: string, base: string | null): Promise<OpOutcome>;
   abstract setPrefs(prefs: Partial<BotPrefs>): Promise<Profile>;
   abstract setName(name: string): Promise<Profile>;
   abstract setFastXp(on: boolean): Promise<Profile>;
@@ -123,8 +152,22 @@ export class ClientProfileService extends BaseService {
     });
   }
 
-  equip(itemId: string) { return this.mutate(p => equip(p, itemId)); }
-  unequip(slot: ItemSlot) { return this.mutate(p => unequip(p, slot)); }
+  /** Operație de profil validată cu aceeași funcție ca pe serverul Node (ops.ts). */
+  private async runOp(op: string, args: Record<string, unknown>): Promise<OpOutcome> {
+    let res: OpResult = { profile: this.profile!, applied: false, error: 'Profilul nu e încărcat.' };
+    await this.mutate(p => { res = applyOp(p, op, args); return res.profile; });
+    const profile = this.profile ?? res.profile;
+    return this.outcome({ ...res, profile }, op === 'buy' ? { item: this.boughtItem(profile) } : {});
+  }
+
+  async equip(itemId: string) { return (await this.runOp('equip', { itemId })).profile; }
+  async unequip(slot: ItemSlot) { return (await this.runOp('unequip', { slot })).profile; }
+  buy(baseId: string) { return this.runOp('buy', { baseId }); }
+  sell(itemId: string) { return this.runOp('sell', { itemId }); }
+  setSkills(skills: Partial<Record<SkillSlot, SkillId>>) { return this.runOp('skills', { skills }); }
+  setEvolution(skill: SkillId, effect: EffectId | null) { return this.runOp('evolution', { skill, effect }); }
+  claimChoice(rewardId: string, optionId: string) { return this.runOp('choice', { rewardId, optionId }); }
+  setPursuit(dungeonId: string, base: string | null) { return this.runOp('pursuit', { dungeonId, base }); }
   setPrefs(prefs: Partial<BotPrefs>) { return this.mutate(p => ({ ...structuredClone(p), botPrefs: sanitizePrefs({ ...p.botPrefs, ...prefs }, p.botPrefs), updatedAt: Date.now() })); }
   setName(name: string) { return this.mutate(p => (p.name === name ? p : { ...structuredClone(p), name: name.slice(0, 20), updatedAt: Date.now() })); }
   setFastXp(on: boolean) { return this.mutate(p => (p.fastXp === on ? p : { ...structuredClone(p), fastXp: on, updatedAt: Date.now() })); }
@@ -141,22 +184,35 @@ export class ClientProfileService extends BaseService {
     });
   }
 
-  /** Recompensa acordată de serverul de partidă: construită și aplicată aici, idempotent (id în `claimed`). */
+  /**
+   * Mesajele serverului de partidă (profil la client): recompensa expediției (construită și aplicată aici, idempotent prin
+   * `claimed`), piesa personală din expediție (`grant`) și notele de profil (magie descoperită / echipată în partidă).
+   */
   ingest(msg: S2C) {
+    if (msg.t === 'grant') {
+      void this.mutate(p => grantItem(p, msg.id, msg.base, msg.rarity as Rarity).profile).catch(() => {});
+      return;
+    }
+    if (msg.t === 'pnote') {
+      if (msg.k === 'unlock' && msg.skill) void this.mutate(p => unlockSkill(p, msg.skill as SkillId).profile).catch(() => {});
+      else if (msg.k === 'skills' && msg.skills) void this.mutate(p => applyOp(p, 'skills', { skills: msg.skills }).profile).catch(() => {});
+      return;
+    }
     if (msg.t !== 'reward') return;
     void this.queue(async () => {
       const p0 = this.profile;
       if (!p0) return;
+      const run = sanitizeRun({ ...(msg.run ?? {}), kills: msg.run?.kills ?? msg.kills, victory: msg.victory });
       if (p0.claimed.includes(msg.id)) {
         // Deja aplicată (reconectare / reîncărcare): se anunță fără sărbătorire, doar dacă pagina n-a văzut-o încă.
-        this.announce({ reward: buildReward(msg.id, p0, msg.kills, msg.victory), applied: false, levelsGained: 0 });
+        this.announce({ reward: buildReward(msg.id, p0, run), applied: false, levelsGained: 0 });
         return;
       }
-      const reward = buildReward(msg.id, p0, Math.max(0, Math.min(999, msg.kills | 0)), !!msg.victory);
+      const reward = buildReward(msg.id, p0, run);
       const res = applyReward(p0, reward);
       await this.save(res.profile);
       this.setProfile(res.profile);
-      this.announce({ reward, applied: res.applied, levelsGained: res.levelsGained });
+      this.announce({ reward, applied: res.applied, levelsGained: res.levelsGained, newEvolutions: res.newEvolutions });
     });
   }
 }
@@ -275,8 +331,22 @@ export class ServerProfileService extends BaseService {
     }
   }
 
-  equip(itemId: string) { return this.op('equip', { itemId }); }
-  unequip(slot: ItemSlot) { return this.op('unequip', { slot }); }
+  /** Operație de profil: serverul o validează și o salvează; refuzul vine în `error`, fără excepție. */
+  private async runOp(op: string, args: Record<string, unknown>): Promise<OpOutcome> {
+    const r = await this.call(op, args);
+    if (!r.p && !r.error) throw new Error('Profilul nu e disponibil.');
+    const profile = r.p ? normalizeProfile(r.p) : this.profile!;
+    return this.outcome({ profile, applied: !!r.applied, ...(r.error ? { error: r.error } : {}) }, op === 'buy' ? { item: this.boughtItem(profile) } : {});
+  }
+
+  async equip(itemId: string) { return (await this.runOp('equip', { itemId })).profile; }
+  async unequip(slot: ItemSlot) { return (await this.runOp('unequip', { slot })).profile; }
+  buy(baseId: string) { return this.runOp('buy', { baseId }); }
+  sell(itemId: string) { return this.runOp('sell', { itemId }); }
+  setSkills(skills: Partial<Record<SkillSlot, SkillId>>) { return this.runOp('skills', { skills }); }
+  setEvolution(skill: SkillId, effect: EffectId | null) { return this.runOp('evolution', { skill, effect }); }
+  claimChoice(rewardId: string, optionId: string) { return this.runOp('choice', { rewardId, optionId }); }
+  setPursuit(dungeonId: string, base: string | null) { return this.runOp('pursuit', { dungeonId, base }); }
   setPrefs(prefs: Partial<BotPrefs>) { return this.op('prefs', { prefs: { ...(this.profile?.botPrefs ?? {}), ...prefs } }); }
   setName(name: string) { return this.op('name', { name }); }
   setFastXp(on: boolean) { return this.op('fastXp', { on }); }

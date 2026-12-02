@@ -115,6 +115,6 @@ export function updateHazards(w: World, dt: number) {
   w.hazards = w.hazards.filter(hz => {
     if (hz.kind === 'wave') return hz.r < hz.maxR;
     if (hz.kind === 'ember' || hz.kind === 'seal') return hz.life > 0;
-    return true; // hazardele altor sisteme (jeturi, cioburi) își gestionează singure durata
+    return true; // nova / storm sunt scoase de updateSkillEffects (skills.ts) // hazardele altor sisteme (jeturi, cioburi) își gestionează singure durata
   });
 }

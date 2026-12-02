@@ -253,6 +253,75 @@ export default async function (t: any) {
     check('Auto-dungeon: Cuptoarele fără arsuri de la jeturi (iese din fâșia semnalizată)', fire === 0, `arsuri=${fire} status văzut=${saw}`);
   }
 
+  // ═════════ Etapa 2: botul cu orice combinație Q/E ═════════
+  const skLo = (q: any, e: any, extra: any = {}): PlayerLoadout => ({ permanentRunes: [], gear: { ...NO_GEAR }, level: 1, skills: { q, e }, unlockedSkills: ['bolt', 'seal', 'nova', 'storm'], ...extra });
+  for (const [q, e, seeds] of [['bolt', 'storm', [1, 2]], ['seal', 'nova', [1, 2]]] as const) {
+    const res: string[] = [];
+    let wins = 0;
+    const used: Record<string, number> = {};
+    for (const seed of seeds) {
+      const w = new World(seed, { players: [{ id: 'p1', name: 'p1', loadout: skLo(q, e) }] });
+      w.setMode('p1', 'auto_dungeon');
+      const rooms: string[] = [];
+      while (!w.over && w.time < 900) {
+        w.step(DT, {});
+        for (const ev of w.drainEvents() as GameEvent[]) {
+          if (ev.type === 'roomEnter') rooms.push(ev.roomId);
+          if (['bolt', 'sealPlace', 'nova', 'stormPlace', 'stormCenter'].includes(ev.type)) used[ev.type] = (used[ev.type] ?? 0) + 1;
+        }
+      }
+      if (w.phase === 'victory' && rooms.join('>') === 'chains>furnaces>altar>bell') wins++;
+      res.push(`${seed}:${w.phase === 'victory' ? 'V' : w.phase}@${w.time.toFixed(0)}s`);
+    }
+    const okUse = q === 'bolt' ? used.bolt > 0 && used.stormPlace > 0 : used.sealPlace > 0 && used.nova > 0;
+    check(`Auto-dungeon cu (${q}, ${e}): Turnătoria terminată, ambele magii folosite`, wins === seeds.length && okUse, `${res.join(' ')} ${JSON.stringify(used)}`);
+  }
+
+  // Furtuna: botul plasează triunghiul, aruncă sulița în centru și NU o recheamă până la descărcare.
+  {
+    const w = new World(91, { players: [{ id: 'p1', name: 'p1', loadout: skLo('bolt', 'storm') }] });
+    w.debugSkipTo('arena'); w.enemies = []; w.director.clearT = -1e9;
+    const p = w.players[0];
+    p.hero.pos = { x: 250, y: 420 };
+    p.hero.boltCd = 99;
+    w.setMode('p1', 'auto_combat');
+    for (const pos of [{ x: 240, y: 170 }, { x: 290, y: 190 }, { x: 210, y: 210 }]) { const g = w.spawnEnemy('grunt', pos); g.hp = g.maxHp = 9999; g.ai.cd = 99; }
+    w.drainEvents();
+    let placeT = -1, centerT = -1, recallInCharge = false;
+    for (let i = 0; i < 60 * 3; i++) {
+      w.step(DT, input({ aim: { x: 0, y: 0 } }));
+      const storm = w.hazards.find(h => h.kind === 'storm' && h.stage === 'charge');
+      for (const ev of w.drainEvents() as GameEvent[]) {
+        if (ev.type === 'stormPlace' && placeT < 0) placeT = w.time;
+        if (ev.type === 'stormCenter' && centerT < 0) centerT = w.time;
+        if (ev.type === 'spearRecall' && storm) recallInCharge = true;
+      }
+      if (centerT > 0) break;
+    }
+    check('Bot + Furtuna: plasare pe grup, sulița aruncată în centru, fără rechemare înainte de descărcare → centru activat',
+      placeT > 0 && centerT > placeT && !recallInCharge, `plasare=${placeT.toFixed(2)} centru=${centerT.toFixed(2)} rechemare=${recallInCharge}`);
+  }
+
+  // Nova: păstrată pentru ≥3 inamici aproape (novaReserve), folosită imediat fără rezervă.
+  {
+    const novaWith = (n: number, reserve: boolean) => {
+      const w = new World(92, { players: [{ id: 'p1', name: 'p1', loadout: skLo('nova', 'seal') }] });
+      w.debugSkipTo('arena'); w.enemies = []; w.director.clearT = -1e9;
+      const p = w.players[0];
+      p.hero.pos = { x: 250, y: 300 };
+      p.botPrefs.novaReserve = reserve;
+      p.hero.sealCd = 99;
+      w.setMode('p1', 'auto_combat');
+      for (let k = 0; k < n; k++) { const g = w.spawnEnemy('grunt', { x: 250 + Math.cos(k * 2.1) * 110, y: 300 + Math.sin(k * 2.1) * 110 }); g.hp = g.maxHp = 9999; g.ai.cd = 99; }
+      w.drainEvents();
+      let novas = 0;
+      for (let i = 0; i < 20; i++) { w.step(DT, input({ aim: { x: 0, y: 0 } })); for (const ev of w.drainEvents()) if (ev.type === 'nova') novas++; }
+      return novas;
+    };
+    const a = novaWith(1, true), b = novaWith(3, true), c = novaWith(1, false);
+    check('Bot + Nova: cu rezervă doar la ≥3 inamici aproape; fără rezervă și la 1', a === 0 && b === 1 && c === 1, `1/rez=${a} 3/rez=${b} 1/fără=${c}`);
+  }
+
   function run0(w: World, s: number) { for (let i = 0; i < Math.round(s / DT); i++) w.step(DT, input({ aim: { x: 300, y: 300 }, manual: true }) as InputState); }
   void len;
 }

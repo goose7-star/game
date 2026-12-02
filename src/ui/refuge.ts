@@ -69,7 +69,7 @@ export function rewardHtml(n: RewardNotice, p?: Profile | null): string {
     }).join('')
     : '<div class="small">Niciun obiect de data aceasta.</div>';
   return `<div class="reward"><div class="rh">Prada ta</div>
-    <div class="rxp">+${r.xp} XP${n.levelsGained > 0 ? ` <span class="lvup">Nivel nou${n.levelsGained > 1 ? ` (+${n.levelsGained})` : ''}!</span>` : ''}</div>
+    <div class="rxp">+${r.xp} XP${(r as { bronze?: number }).bronze ? ` · +${(r as { bronze?: number }).bronze} bronz` : ''}${n.levelsGained > 0 ? ` <span class="lvup">Nivel nou${n.levelsGained > 1 ? ` (+${n.levelsGained})` : ''}!</span>` : ''}</div>
     ${items}</div>`;
 }
 

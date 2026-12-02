@@ -8,9 +8,12 @@
 //                                                                                   f = alte câmpuri booleene ale InputState (ex. manual)
 //   mod     { t:'mod', mod }                                                        alegerea modificării suliței
 //   act     { t:'act', fn, args }                                                   alegeri per jucător: chooseMod [mod] / chooseRune [rune] / setMode [mode]
-//                                                                                   (doar din listă; serverul adaugă pid-ul expeditorului)
+//                                                                                   / interact [npc] (clic pe NPC în piață) / equipSkill [slot, skill]
+//                                                                                   / startExpedition [dungeonId, difficulty, seriesN?] / enterHub []
+//                                                                                   (doar din listă; serverul adaugă pid-ul expeditorului și validează tot)
 //   profile { t:'profile', op, rq?, … }                                             profil / refugiu (vezi ProfileOp mai jos); rq = nr. cererii (răspunsul îl repetă)
 //            op: load{charId,name} | equip{itemId} | unequip{slot} | prefs{prefs} | name{name} | fastXp{on}
+//                | buy{baseId} | sell{itemId} | skills{skills:{q,e}} | evolution{skill,effect} | choice{rewardId,optionId} | pursuit{dungeonId,base}
 //                | reborn{rune,requestId}                — serverul Node le validează și salvează profilul
 //                | sync{pf}                              — gazda fără stocare (room / solo): rezumat nou (loadout + prefs)
 //   series  { t:'series', op:'propose'|'accept'|'stop', n? }                        seria de expediții (decisă de server)
@@ -30,11 +33,13 @@
 //                                                                                   Node trimite notice (RewardNotice) + profilul salvat; fără stocare,
 //                                                                                   clientul o construiește și o aplică (buildReward/applyReward, idempotent)
 //   series  { t:'series', s: SeriesState }
+//   grant   { t:'grant', id, base, rarity }                                         (doar fără stocare) piesă personală din expediție; clientul o aplică idempotent
+//   pnote   { t:'pnote', k:'unlock'|'skills', skill?, skills? }                     (doar fără stocare) magie descoperită / echipată în partidă → clientul o salvează
 //
 // Serverul e autoritar: clientul trimite doar intenții (direcție, țintă, apăsări); daunele, viața, cooldown-urile
 // și fazele se decid pe server.
 import type { InputState, ModId } from '../sim/types';
-import type { Profile } from '../profile/progression';
+import type { Profile, RunSummary } from '../profile/progression';
 import type { RewardNotice, SeriesState } from '../profile/service';
 
 export const PROTOCOL_VERSION = 1;
@@ -83,6 +88,8 @@ export type S2C =
   | { t: 'profile'; p: Profile | null; rq?: number; applied?: boolean; error?: string }
   | RewardMsg
   | { t: 'series'; s: SeriesState }
+  | { t: 'grant'; id: string; base: string; rarity: string }
+  | { t: 'pnote'; k: 'unlock' | 'skills'; skill?: string; skills?: { q: string; e: string } }
   /** Scheme (liste de chei) pentru decodarea snapshot-urilor — vezi snapshot.ts. */
   | { t: 'sc'; sc: Record<number, string[]> }
   | WireSnapshot;
@@ -93,6 +100,8 @@ export interface RewardMsg {
   id: string;
   kills: number;
   victory: boolean;
+  /** Ce s-a întâmplat în expediție (dungeon, dificultate, build, măiestrie, ramificații): intrarea recompensei, decisă de server. */
+  run?: RunSummary;
   /** Doar de la serverul Node (care a aplicat-o și a salvat profilul). */
   notice?: RewardNotice;
   p?: Profile;
@@ -111,7 +120,7 @@ export interface WireSnapshot {
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
 /** Metodele World pe care un client le poate cere pentru propriul jucător (ultimul argument = pid). */
-export const ACT_WHITELIST = ['chooseMod', 'chooseRune', 'setMode'];
+export const ACT_WHITELIST = ['chooseMod', 'chooseRune', 'setMode', 'interact', 'equipSkill', 'startExpedition', 'enterHub'];
 
 /**
  * Contoarele de apăsări ale clientului: fiecare câmp `<x>Pressed` adevărat din InputState incrementează c[x].

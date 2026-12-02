@@ -21,12 +21,18 @@ export type Objective =
   /** Fiecare jucător alege o rună la altar și lovește ținta cu o magie. */
   | { kind: 'altar'; text: string }
   /** Învinge bossul (camera finală, fără poartă). */
-  | { kind: 'boss'; text: string };
+  | { kind: 'boss'; text: string }
+  /** Camera Conductoarelor: atinge mijlocul (descoperi Furtuna), apoi fiecare jucător o folosește o dată (sau după `fallback` secunde). */
+  | { kind: 'conductors'; text: string; fallback: number }
+  /** Ramificație: învinge elita (drop marcat). */
+  | { kind: 'elite'; text: string }
+  /** Ramificație: supraviețuiește `duration` secunde pe plăcile care se aprind în tipar. */
+  | { kind: 'plates'; text: string; duration: number };
 
 export interface SpawnGroup {
   /** Secunde de la începutul întâlnirii (sau de la curățarea entităților fixe, vezi RoomDef.groupsStart). */
   t: number;
-  kind: 'grunt' | 'riveter';
+  kind: 'grunt' | 'riveter' | 'echo' | 'bellringer' | 'elite';
   /** Numărul de bază (pentru 1 jucător); se scalează cu numărul de jucători. */
   n: number;
   /** Puncte de apariție (ciclate) sau 'edge' = marginea arenei circulare, departe de eroi. */
@@ -93,11 +99,52 @@ export interface RoomDef {
   boss?: { spawnDist: number };
   /** Puncte de traseu (graf simplu) pentru auto-dungeon. */
   nav: NavNode[];
+  /** Conductoarele camerei (descărcarea demonstrativă) și mijlocul ei. */
+  conductors?: { points: Vec[]; center: Vec };
+  /** Plăcile provocării de poziționare (centre, rază) și tiparele (liste de indici aprinși). */
+  plates?: { pos: Vec[]; radius: number; patterns: number[][]; warn: number; lit: number; rest: number; grace: number };
+  /** Ținte de probă (nu mor, nu contează la obiectiv). */
+  probes?: Vec[];
+  /**
+   * Ramificație (activă doar dacă expediția a fost pornită cu `branch`): în loc de `gate` apar două ieșiri.
+   * Alegerea = zona în care intră grupul. `nav` înlocuiește graful camerei cât timp ramificația e activă.
+   */
+  branch?: { gates: BranchGate[]; nav: NavNode[] };
+}
+
+export interface BranchGate {
+  kind: 'elite' | 'challenge';
+  pos: Vec;
+  radius: number;
+  /** Eticheta afișată deasupra ieșirii. */
+  label: string;
+}
+
+/** Metadate pentru Poarta Expedițiilor (text/etichete; recompensele exacte le dă Nexus). */
+export interface DungeonInfo {
+  id: string;
+  name: string;
+  desc: string;
+  /** Mecanica specială (text scurt, afișat pe poartă și în w.dungeon.special). */
+  special: string;
+  /** Lootul disponibil: etichete de slot/tip. */
+  loot: string[];
+  /** Camerele, în ordine (nume). */
+  roomNames: string[];
+  /** Timp estimat pentru un om (min). */
+  minutes: [number, number];
+  /** Ramificația (doar dacă dungeonul are una). */
+  branch?: { elite: string; challenge: string };
+  /** Modificarea Veteran + recompensa ei. */
+  veteran: { desc: string; reward: string; hpMul: number; dmgMul: number };
 }
 
 export interface DungeonDef {
   id: string;
   name: string;
+  info: DungeonInfo;
   scaling: Scaling;
   rooms: RoomDef[];
+  /** Camere inserate de ramificație, după tip. */
+  branchRooms?: Partial<Record<'elite' | 'challenge', RoomDef>>;
 }

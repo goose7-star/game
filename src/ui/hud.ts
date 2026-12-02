@@ -1,11 +1,14 @@
-import { EFFECTS } from '../sim/content/catalog';
+import { EFFECTS, GEAR_EFFECTS, SKILLS } from '../sim/content/catalog';
+import { nearNpc } from '../sim/hub';
 // Interfață DOM peste canvas (în română): ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
 // #ui are pointer-events: none; doar butoanele/cărțile/ecranele modale captează mouse-ul, deci jocul rămâne jucabil.
 import { CFG } from '../sim/config';
-import type { ControlMode, GameEvent, ModId, Phase, RuneId } from '../sim/types';
+import type { ControlMode, EffectId, GameEvent, GearEffectId, ModId, Phase, RuneId, SkillId } from '../sim/types';
 import type { World } from '../sim/world';
 import type { RewardNotice, SeriesState } from '../profile/service';
 import { esc, rewardHtml } from './refuge';
+import { SKILL_ICON, SOURCE_LABEL, buildSentences, choiceCardsHtml } from './windows';
+import type { WindowsBackend } from './windows-types';
 import type { ProfileService } from '../profile/service';
 
 export interface HudCallbacks {
@@ -27,7 +30,13 @@ export interface HudCallbacks {
   onAcceptSeries?: () => void;
   /** Propune o serie de n expediții (1–10), de pe ecranul de victorie. */
   onProposeSeries?: (n: number) => void;
+  /** „Întoarce-te în piață” (ecranul final): GameScene intră în hub. */
+  onReturnToHub?: () => void;
 }
+
+/** Starea efectelor de luptă citită de HUD (Atlas: `player.fx`, completat de simulare; câmpurile lipsă = inactiv). */
+export interface PlayerFx { overcharge?: number; overchargeMax?: number; primedBolt?: boolean; spearIgnited?: boolean; stormCenter?: boolean }
+const NPC_LABEL: Record<string, string> = { smith: 'la fierar', runes: 'la atelier', gate: 'la poartă', reborn: 'la altar' };
 
 /** Informații de afișare pentru orice efect (cu fallback la catalogul unic). */
 function runeInfo(id: RuneId) {
@@ -97,6 +106,9 @@ export class Hud {
   private endW: World | null = null;
   private svc: ProfileService | null = null;
   private serieN = 3;
+  private be: WindowsBackend | null = null;
+  /** Indicația NPC în HUD la `nearNpc` (oprește-o dacă o desenează lumea). */
+  showNpcPrompt = true;
 
   constructor(private cb: HudCallbacks) {
     this.root = document.getElementById('ui')!;
@@ -108,11 +120,13 @@ export class Hud {
         <div class="lbl"><span>Eschivă <span class="small">[Space]</span></span><span id="dash-n"></span></div>
         <div class="bar dash" id="dash-bar"><i id="dash-fill"></i></div>
         <div class="row"><span class="small">Suliță</span><span class="chip spear" id="spear-chip"></span></div>
-        <div class="row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
+        <div class="row" id="mod-row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
         <div class="skills" id="skills">
-          <div class="skill" id="sk-q" title="Fulger"><span class="k">Q</span>${ICON_BOLT}<i class="cd" id="sk-q-cd"></i><span class="n" id="sk-q-n"></span><span class="rb" id="sk-q-rb"></span><span class="v" id="sk-q-v"></span></div>
-          <div class="skill" id="sk-e" title="Sigiliu de jar"><span class="k">E</span>${ICON_SEAL}<i class="cd" id="sk-e-cd"></i><span class="n" id="sk-e-n"></span><span class="rb" id="sk-e-rb"></span><span class="v" id="sk-e-v"></span></div>
+          <div class="skill" id="sk-q" title="Fulger"><span class="k">Q</span><span class="ic" id="sk-q-ic">${ICON_BOLT}</span><i class="cd" id="sk-q-cd"></i><span class="n" id="sk-q-n"></span><span class="rb" id="sk-q-rb"></span><span class="v" id="sk-q-v"></span></div>
+          <div class="skill" id="sk-e" title="Sigiliu de jar"><span class="k">E</span><span class="ic" id="sk-e-ic">${ICON_SEAL}</span><i class="cd" id="sk-e-cd"></i><span class="n" id="sk-e-n"></span><span class="rb" id="sk-e-rb"></span><span class="v" id="sk-e-v"></span></div>
           <div class="runes" id="runes"></div>
+        </div>
+        <div class="fxrow" id="fxrow">
         </div>
       </div>
       <div id="hud-tr" class="panel-box">
@@ -126,9 +140,11 @@ export class Hud {
         <div id="boss"><div class="nm" id="boss-nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
         <div id="objective" class="panel-box"></div>
         <div id="gate-msg"></div>
+        <div id="auto-ind"></div>
         <div id="series-box"></div>
       </div>
       <div id="hud-msg"></div>
+      <div id="npc-prompt"></div>
       <div id="hud-help" class="panel-box">
         <div><kbd>W A S D</kbd>mișcare</div>
         <div><kbd>Clic stânga</kbd>lovitură scurtă (combo de 3)</div>
@@ -144,7 +160,7 @@ export class Hud {
       </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'sk-q-v', 'sk-e-v', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'series-box', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'sk-q-v', 'sk-e-v', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'series-box', 'b-mute', 'b-help', 'sk-q-ic', 'sk-e-ic', 'fxrow', 'mod-row', 'auto-ind', 'npc-prompt']) this.el[id] = this.root.querySelector('#' + id)!;
     this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
     this.el['b-help'].addEventListener('click', () => this.toggleHelp());
     this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.addEventListener('click', () => this.cb.onSetMode?.(b.dataset.m as ControlMode)));
@@ -209,6 +225,12 @@ export class Hud {
     svc.onChange(() => { if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); });
   }
 
+  /** Leagă backend-ul ferestrelor (ghidaj în piață, alegerea 1-din-2 și build-ul pe ecranul final). */
+  setBackend(be: WindowsBackend) {
+    this.be = be;
+    be.onChange(() => { if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); });
+  }
+
   /** Recompensa personală după expediție (loot + XP); se afișează pe ecranul de final. */
   showReward(n: RewardNotice) { this.reward = n; if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); }
 
@@ -260,11 +282,33 @@ export class Hud {
     return (w.players.find(q => q.id === lid) ?? w.players[0]).mod;
   }
 
+  /** Ghidajul din piață pentru următorul obiectiv, din profil (prima vizită: direct spre poartă). */
+  private hubGuide(w: World): string {
+    const be = this.be, p = be?.view();
+    const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+    const lp = w.players.find(q => q.id === lid) ?? w.players[0];
+    const near = nearNpc(lp);
+    const goto = (npc: string, t: string) => `${near?.id === npc ? '<b>E</b> — ' : ''}${t}`;
+    if (!p) return 'Piața Clopotului — plimbă-te și vorbește cu meșterii';
+    const wins = p.totalBossWins + p.dungeons.foundry.wins + p.dungeons.crypt.wins;
+    if (wins === 0 && !p.inventory.length) return goto('gate', 'Poarta te așteaptă — <b>Poarta Expedițiilor</b>');
+    if (p.pendingChoice) return 'Ai o piesă de ales din prada Turnătorului — vezi ecranul de final sau apasă <b>C</b>';
+    const free = p.inventory.find(i => !p.equipped[i.slot] && i.levelReq <= p.level);
+    if (free) return goto('smith', `Mergi <b>la fierar</b> să echipezi ${esc(free.name.toLowerCase())} (sau apasă <b>C</b>)`);
+    const evoReady = p.unlockedSkills.find(sk => { const m = p.mastery[sk]; return m && !p.evolutions[sk] && m.points >= m.thresholds[0]; });
+    if (evoReady) return goto('runes', `Mergi <b>la atelier</b>: ${esc(SKILLS[evoReady].name)} are o evoluție de activat`);
+    const loose = p.unlockedSkills.find(sk => p.skills.q !== sk && p.skills.e !== sk && sk !== 'bolt' && sk !== 'seal');
+    if (loose) return goto('runes', `Mergi <b>la atelier</b>: pune ${esc(SKILLS[loose].name)} pe Q sau E`);
+    if (be!.rebornCheck()?.ok) return goto('reborn', '<b>Altarul de Reborn</b> e gata pentru tine');
+    return goto('gate', 'Poarta te așteaptă — <b>Poarta Expedițiilor</b>');
+  }
+
   private objective(w: World): string {
     const alive = w.enemies.filter(e => e.alive);
     const foes = alive.filter(e => e.kind !== 'dummy').length;
     const dummies = alive.filter(e => e.kind === 'dummy').length;
     const ph: Phase = w.phase;
+    if (ph === 'hub') return this.hubGuide(w);
     if (ph === 'expedition') {
       const d = w.dungeon, pr = d.progress;
       const prog = pr.max > 0 && pr.max < 100 ? ` <b>(${Math.min(pr.cur, pr.max)}/${pr.max})</b>` : '';
@@ -330,27 +374,51 @@ export class Hud {
     this.el['boss'].className = dgb?.phase2 ? 'p2' : '';
     this.set('boss-nm', dgb?.phase2 ? 'Turnătorul — clopotul crăpat' : 'Turnătorul');
 
-    // Skill-uri Q / E cu reîncărcare + runele active.
-    const slot = (k: 'q' | 'e', cd: number | undefined, max: number | undefined, rune: RuneId) => {
-      const busy = (cd ?? 0) > 0 && max !== undefined && max > 0;
-      (this.el[`sk-${k}-cd`] as HTMLElement).style.height = busy ? Math.min(100, (cd! / max!) * 100) + '%' : '0%';
-      this.set(`sk-${k}-n`, busy ? cd!.toFixed(1) : '');
-      this.el[`sk-${k}`].className = 'skill' + (busy ? '' : ' ready') + (lp.runes.includes(rune) ? ' runed' : '');
-      this.set(`sk-${k}-rb`, lp.runes.includes(rune) ? '★' : '');
+    // Sloturile Q / E: ORICE magie echipată (pictogramă, nume, reîncărcare din erou) + efectele active cu sursele lor.
+    const hx = h as unknown as Record<string, number | undefined>;
+    const cdOf: Record<SkillId, [number | undefined, number | undefined]> = {
+      bolt: [h.boltCd, h.boltCdMax], seal: [h.sealCd, h.sealCdMax], nova: [hx.novaCd, hx.novaCdMax], storm: [hx.stormCd, hx.stormCdMax],
     };
     const gear = (lp as unknown as { loadout?: { gear?: { sealDurationMul: number; boltCdMul: number } } }).loadout?.gear;
     const bm = gear?.boltCdMul ?? 1, sm = gear?.sealDurationMul ?? 1;
-    this.set('sk-q-v', `${(CFG.skills.bolt.cd * bm).toFixed(1)}s`); this.set('sk-e-v', `${(CFG.skills.seal.duration * sm).toFixed(1)}s`);
-    this.el['sk-q-v'].className = 'v' + (bm !== 1 ? ' gear' : ''); this.el['sk-e-v'].className = 'v' + (sm !== 1 ? ' gear' : '');
-    this.el['sk-q'].title = `Fulger — reîncărcare ${(CFG.skills.bolt.cd * bm).toFixed(1)} s${bm !== 1 ? ' (din echipament)' : ''}`;
-    this.el['sk-e'].title = `Sigiliu de jar — durează ${(CFG.skills.seal.duration * sm).toFixed(1)} s${sm !== 1 ? ' (din echipament)' : ''}`;
-    slot('q', h.boltCd, h.boltCdMax, 'chain_bolt');
-    slot('e', h.sealCd, h.sealCdMax, 'explosive_seal');
-    this.set('runes', lp.runes.length ? lp.runes.map(r => { const m = runeInfo(r); return `<span class="rchip ${m.cls}" title="${m.effect}">${m.name}</span>`; }).join('') : '<span class="small">fără rune</span>');
+    const eff = w.activeEffects ? w.activeEffects(lp) : [];
+    for (const k of ['q', 'e'] as const) {
+      const sk = lp.skills?.[k] ?? (k === 'q' ? 'bolt' : 'seal');
+      const [cd, max] = cdOf[sk];
+      const busy = (cd ?? 0) > 0 && max !== undefined && max > 0;
+      this.set(`sk-${k}-ic`, SKILL_ICON[sk]);
+      (this.el[`sk-${k}-cd`] as HTMLElement).style.height = busy ? Math.min(100, (cd! / max!) * 100) + '%' : '0%';
+      this.set(`sk-${k}-n`, busy ? cd!.toFixed(1) : '');
+      const mine = eff.filter(x => (EFFECTS as Record<string, { skill: SkillId }>)[x.id]?.skill === sk);
+      this.el[`sk-${k}`].className = 'skill' + (busy ? '' : ' ready') + (mine.length ? ' runed' : '');
+      this.set(`sk-${k}-rb`, mine.length ? '★' : '');
+      const note = sk === 'bolt' && bm !== 1 ? ` — reîncărcare ${(CFG.skills.bolt.cd * bm).toFixed(1)} s (din echipament)` : sk === 'seal' && sm !== 1 ? ` — durează ${(CFG.skills.seal.duration * sm).toFixed(1)} s (din echipament)` : '';
+      this.el[`sk-${k}`].title = `${k.toUpperCase()}: ${SKILLS[sk].name}${note}${mine.length ? ' · ' + mine.map(x => EFFECTS[x.id as EffectId]?.name).join(', ') : ''}`;
+      this.set(`sk-${k}-v`, sk === 'bolt' ? `${(CFG.skills.bolt.cd * bm).toFixed(1)}s` : sk === 'seal' ? `${(CFG.skills.seal.duration * sm).toFixed(1)}s` : (max ? `${max.toFixed(0)}s` : ''));
+      this.el[`sk-${k}-v`].className = 'v' + ((sk === 'bolt' && bm !== 1) || (sk === 'seal' && sm !== 1) ? ' gear' : '');
+    }
+    this.set('runes', eff.length ? eff.map(x => {
+      const nm = EFFECTS[x.id as EffectId]?.name ?? GEAR_EFFECTS[x.id as GearEffectId]?.name ?? x.id;
+      const ds = EFFECTS[x.id as EffectId]?.desc ?? GEAR_EFFECTS[x.id as GearEffectId]?.desc ?? '';
+      return `<span class="rchip" title="${esc(ds)}">${esc(nm)} ${x.sources.map(s => `<i class="src ${s}">${SOURCE_LABEL[s].t}</i>`).join('')}</span>`;
+    }).join('') : '<span class="small">fără efecte</span>');
+
+    // Efecte de luptă: încărcăturile Suprasarcinii, Fulger pregătit, suliță aprinsă, centrul furtunii.
+    const fx = ((lp as unknown as { fx?: PlayerFx }).fx) ?? {};
+    const hasOver = eff.some(x => x.id === 'overcharge');
+    const maxOv = fx.overchargeMax ?? 3, ov = Math.max(0, Math.min(maxOv, fx.overcharge ?? 0));
+    const chips: string[] = [];
+    if (hasOver) chips.push(`<span class="fxc oc" title="${esc(EFFECTS.overcharge.desc)}">Suprasarcină ${Array.from({ length: maxOv }, (_, i) => `<i class="pip${i < ov ? ' on' : ''}"></i>`).join('')}</span>`);
+    if (fx.primedBolt) chips.push('<span class="fxc primed" title="Returul a lovit doi inamici: următorul Fulger are un salt suplimentar.">Fulger pregătit</span>');
+    if (fx.spearIgnited) chips.push('<span class="fxc lit" title="Sulița a traversat Sigiliul și arde țintele lovite.">Suliță aprinsă</span>');
+    if (fx.stormCenter) chips.push('<span class="fxc storm" title="Sulița înfiptă conduce fulgerul în centrul triunghiului.">Centrul furtunii activ</span>');
+    this.set('fxrow', chips.join(''));
+    this.el['fxrow'].style.display = chips.length ? 'flex' : 'none';
 
     // Cameră, poartă, mod.
     const dg = w.dungeon;
-    this.set('room-name', dg && !w.over && !boss ? `Camera ${dg.roomIndex + 1} din ${dg.roomCount} — ${dg.roomName}` : '');
+    const hub = w.phase === 'hub';
+    this.set('room-name', hub ? 'Piața Clopotului' : dg && !w.over && !boss ? `Camera ${dg.roomIndex + 1} din ${dg.roomCount} — ${dg.roomName}` : '');
     let gm = '';
     if (dg && dg.gateOpen && !w.over) {
       const mine = !dg.waiting.includes(lp.id);
@@ -361,6 +429,15 @@ export class Hud {
     this.el['gate-msg'].style.display = gm ? 'block' : 'none';
     this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.classList.toggle('on', b.dataset.m === lp.mode));
     this.set('mode-st', lp.mode === 'manual' ? '' : (lp.botStatus ? lp.botStatus : MODE_LABEL[lp.mode]));
+    // Indicatorul de mod automat: mod + ce face acum automatizarea („Evită unda”, „Așteaptă colegul”).
+    const autoOn = lp.mode !== 'manual' && !hub && !w.over;
+    this.set('auto-ind', autoOn ? `<span class="aim">${MODE_LABEL[lp.mode]}</span>${lp.botStatus ? ` <b>${esc(lp.botStatus)}</b>` : ''} <span class="small">— mișcă-te sau apasă Manual ca să preiei controlul</span>` : '');
+    this.el['auto-ind'].style.display = autoOn ? 'inline-block' : 'none';
+    // În piață: HUD de luptă redus + indicația locului din apropiere.
+    this.el['mod-row'].style.display = hub ? 'none' : 'flex';
+    const np = hub && this.showNpcPrompt && h.alive ? nearNpc(lp) : null;
+    this.set('npc-prompt', np ? `<span class="np-t">${esc(np.place)}</span> ${esc(np.prompt)}` : '');
+    this.el['npc-prompt'].style.display = np ? 'block' : 'none';
     const rv = dg ? dg.revive[lp.id] : undefined;
     const down = !h.alive && !w.over;
     this.el['hud-down'].style.display = down ? 'block' : 'none';
@@ -423,6 +500,21 @@ export class Hud {
     return '';
   }
 
+  /** „Cum ai jucat”: propozițiile din contoarele de build ale jucătorului local. */
+  private endBuildHtml(w: World): string {
+    const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+    const lp = w.players.find(q => q.id === lid) ?? w.players[0];
+    const lines = buildSentences(lp?.build);
+    return lines.length ? `<div class="buildl"><div class="h">Cum ai jucat</div>${lines.map(l => `<div>${esc(l)}</div>`).join('')}</div>` : '';
+  }
+
+  /** Alegerea 1-din-2 după primul Turnător (cărți mari, cu comparare). */
+  private endChoiceHtml(): string {
+    const p = this.be?.view();
+    if (!this.be || !p?.pendingChoice) return '';
+    return `<div class="reward" style="max-width:720px;text-align:center"><div class="rh">${esc(p.pendingChoice.title)}</div><div class="small">Alege una dintre cele două piese — cealaltă rămâne în pradă doar pentru această alegere.</div>${choiceCardsHtml(this.be, p, p.pendingChoice)}</div>`;
+  }
+
   private showEnd(w: World) {
     const win = w.phase === 'victory', s = w.stats;
     this.screen.classList.remove('light');
@@ -442,10 +534,14 @@ export class Hud {
         <div><div class="v">${s.returnHits}</div><div class="k">Lovituri la retur</div></div>
         <div><div class="v">${used === 'none' ? '—' : MODS[used].name}</div><div class="k">Modificare</div></div>
       </div>
+      ${this.endBuildHtml(w)}
       ${this.reward ? rewardHtml(this.reward, this.svc?.profile) : ''}
+      ${this.endChoiceHtml()}
       ${this.endSeriesHtml(win)}
       ${tip && !this.reward ? `<div class="tip">${tip}</div>` : ''}
-      <div>${autoNext ? '' : `${win && this.cb.onNextExpedition ? '<button class="big" id="b-next">Pornește următoarea expediție</button>' : ''}<button class="big${win && this.cb.onNextExpedition ? ' alt' : ''}" id="b-r">${win ? 'Joacă din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onOpenRefuge ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
+      <div>${autoNext ? '' : `${win && this.cb.onNextExpedition ? '<button class="big" id="b-next">Pornește următoarea expediție</button>' : ''}<button class="big${win && this.cb.onNextExpedition ? ' alt' : ''}" id="b-r">${win ? 'Pornește din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onReturnToHub ? '<button class="big alt" id="b-hub">Întoarce-te în piață</button>' : ''}${this.cb.onOpenRefuge && !this.be ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
+    this.screen.querySelector('#b-hub')?.addEventListener('click', () => this.cb.onReturnToHub?.());
+    this.screen.querySelectorAll<HTMLElement>('[data-choice]').forEach(b => b.addEventListener('click', () => { void this.be?.claimChoice(b.dataset.choice!, b.dataset.item!); }));
     this.screen.querySelector('#b-r')?.addEventListener('click', () => this.cb.onRestart());
     this.screen.querySelector('#b-next')?.addEventListener('click', () => this.cb.onNextExpedition?.());
     this.screen.querySelectorAll<HTMLElement>('[data-equip]').forEach(b => b.addEventListener('click', () => { void this.svc?.equip(b.dataset.equip!); }));

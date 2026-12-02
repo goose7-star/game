@@ -13,6 +13,8 @@ import { copy, dirTo, dist, dot, len, scale, sub, add } from './math';
 import type { Enemy, Vec } from './types';
 import { damageHero, type World } from './world';
 import { scaledCount, spawnScaled } from './dungeon/scale';
+import { addHotSector } from './dungeon/hazards';
+import { updateCantor } from './boss_cantor';
 
 export const BOSS = {
   speed: 92, bellSpeed: 150,
@@ -164,7 +166,21 @@ export function updateShards(w: World, dt: number) {
   w.hazards = w.hazards.filter(hz => !(hz.kind === 'shard' && hz.state === 'impact' && hz.t >= BOSS.shardImpact));
 }
 
+/**
+ * Veteran: prima unda a clopotului lasa un sector incins (arc de cerc, semnalizat ~0,9 s, apoi arde ~7 s) pe partea unde stau eroii.
+ * Influenteaza traseul pana la a doua unda; calea de evitare e expusa in hazard (`avoid`) si in w.dungeon.veteran.
+ */
+function veteranSector(w: World) {
+  if (!w.director.vet) return;
+  const h = w.hero;
+  const br = bellRadius(w);
+  const shift = (w.rng() - 0.5) * 0.7;
+  addHotSector(w, { x: 0, y: 0 }, br + 14, CFG.arena.radius - 6, Math.atan2(h.pos.y, h.pos.x) + shift);
+  w.emit({ type: 'message', text: 'Veteran: unda a lăsat un sector încins. Rămâi pe calea marcată, în afara arcului roșu, până la a doua undă.', duration: 5 });
+}
+
 export function updateBoss(w: World, e: Enemy, dt: number) {
+  if (e.variant === 'cantor') { updateCantor(w, e, dt); return; }
   const h = w.hero;
   const A = e.ai;
   if (e.alive) { const f = bossFloor(e); if (f > 0 && e.hp < f) e.hp = f; }
@@ -284,6 +300,7 @@ export function updateBoss(w: World, e: Enemy, dt: number) {
       if (tg && tg.kind === 'ring') tg.progress = Math.min(1, e.stateT / BOSS.bellWindup);
       if (e.stateT >= BOSS.bellWindup) {
         launchWave(w);
+        veteranSector(w);
         const double = A.phase2 && nextAttack(A) === 'bell2';
         if (double) {
           setSt(e, 'bellGap');

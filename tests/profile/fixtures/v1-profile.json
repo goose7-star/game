@@ -1,0 +1,109 @@
+{
+ "version": 1,
+ "charId": "char-v1-fixture",
+ "name": "Veteranul",
+ "level": 1,
+ "xp": 0,
+ "rebirths": 1,
+ "ascensionBossWins": 0,
+ "totalBossWins": 3,
+ "permanentRunes": [
+  "chain_bolt"
+ ],
+ "inventory": [
+  {
+   "id": "ABCDE:0:char-v1-fixture:0",
+   "base": "spark_talisman",
+   "name": "Talisman al scânteii",
+   "slot": "talisman",
+   "rarity": "comun",
+   "levelReq": 1,
+   "stats": {
+    "boltCdMul": 0.7
+   },
+   "desc": "Fulgerul se reîncarcă cu 30% mai repede."
+  },
+  {
+   "id": "ABCDE:1:char-v1-fixture:0",
+   "base": "hot_ring",
+   "name": "Inel de bronz încins",
+   "slot": "ring",
+   "rarity": "rar",
+   "levelReq": 4,
+   "stats": {
+    "spearDamageMul": 1.27
+   },
+   "desc": "Sulița lovește cu 27% mai tare."
+  },
+  {
+   "id": "ABCDE:1:char-v1-fixture:1",
+   "base": "soot_talisman",
+   "name": "Talisman de funingine",
+   "slot": "talisman",
+   "rarity": "comun",
+   "levelReq": 1,
+   "stats": {
+    "sealDurationMul": 1.4
+   },
+   "desc": "Sigiliul de jar durează cu 40% mai mult."
+  },
+  {
+   "id": "ABCDE:2:char-v1-fixture:0",
+   "base": "hot_ring",
+   "name": "Inel de bronz încins",
+   "slot": "ring",
+   "rarity": "comun",
+   "levelReq": 3,
+   "stats": {
+    "spearDamageMul": 1.2
+   },
+   "desc": "Sulița lovește cu 20% mai tare."
+  },
+  {
+   "id": "fx-hot-ring",
+   "base": "hot_ring",
+   "name": "Inel de bronz încins",
+   "slot": "ring",
+   "rarity": "rar",
+   "levelReq": 4,
+   "stats": {
+    "spearDamageMul": 1.27
+   },
+   "desc": "Sulița lovește cu 27% mai tare."
+  },
+  {
+   "id": "fx-chain-ring",
+   "base": "chain_ring",
+   "name": "Verigă de zale",
+   "slot": "ring",
+   "rarity": "comun",
+   "levelReq": 2,
+   "stats": {
+    "maxHpBonus": 25
+   },
+   "desc": "+25 viață maximă."
+  }
+ ],
+ "equipped": {
+  "talisman": "ABCDE:0:char-v1-fixture:0",
+  "ring": "fx-hot-ring"
+ },
+ "claimed": [
+  "ABCDE:0:char-v1-fixture",
+  "ABCDE:1:char-v1-fixture",
+  "ABCDE:2:char-v1-fixture"
+ ],
+ "rebornRequests": [
+  "fx-req-1"
+ ],
+ "botPrefs": {
+  "target": "nearest",
+  "spell": "both",
+  "rune": "chain_bolt",
+  "mod": "split_hook",
+  "novaReserve": true,
+  "storm": "groups"
+ },
+ "fastXp": true,
+ "updatedAt": 1700000000000
+}

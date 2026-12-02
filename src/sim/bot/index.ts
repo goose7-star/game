@@ -56,7 +56,7 @@ export function botInput(w: World, p: Player, human: InputState, dt: number): In
     move: { x: human.move.x, y: human.move.y },
     aim: act.aim ?? (target ? target.pos : human.aim),
     meleePressed: act.melee, spearPressed: act.spear, dashPressed: false,
-    skill1Pressed: act.bolt, skill2Pressed: act.seal,
+    skill1Pressed: act.q, skill2Pressed: act.e,
   };
 }
 

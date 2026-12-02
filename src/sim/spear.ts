@@ -4,6 +4,7 @@ import { add, clamp, copy, dist, dirTo, len, norm, scale, segCircleEnter, sub, d
 import type { InputState } from './types';
 import { segHit } from './geom';
 import { onReturnHit, onReturnStep, onCatch, returnBonus } from './mods';
+import { emberReturnStep, gearOf, onReturnHitGear } from './skills';
 import { damageEnemy, type World } from './world';
 
 export function updateSpear(w: World, input: InputState, dt: number) {
@@ -59,6 +60,7 @@ export function updateSpear(w: World, input: InputState, dt: number) {
       const step = C.returnSpeed * dt;
       if (d <= step + C.catchRadius) {
         const end = copy(h.pos);
+        emberReturnStep(w, s.pos, end);
         hitAlong(w, s.pos, end, 'return');
         onReturnStep(w, s.pos, end);
         s.returnDist += d;
@@ -68,6 +70,7 @@ export function updateSpear(w: World, input: InputState, dt: number) {
       }
       s.dir = scale(to, 1 / d);
       const next = add(s.pos, scale(s.dir, step));
+      emberReturnStep(w, s.pos, next);
       hitAlong(w, s.pos, next, 'return');
       onReturnStep(w, s.pos, next);
       s.returnDist += step;
@@ -88,6 +91,7 @@ function throwSpear(w: World) {
   s.prev = copy(s.pos);
   s.hitIds = [];
   s.stateT = 0;
+  s.ignited = false;
   w.emit({ type: 'spearThrow', pos: copy(h.pos), dir: copy(dir) });
 }
 
@@ -99,6 +103,7 @@ function startReturn(w: World) {
   s.trailAcc = 0;
   s.returnDist = 0;
   s.hookUsed = false;
+  s.ignited = false;
   s.dir = dirTo(s.pos, w.hero.pos);
   w.emit({ type: 'spearRecall', pos: copy(s.pos) });
 }
@@ -109,6 +114,7 @@ function catchSpear(w: World) {
   s.state = 'held';
   s.stateT = 0;
   s.hitIds = [];
+  s.ignited = false;
   s.pos = copy(w.hero.pos);
   w.emit({ type: 'spearCatch', pos: copy(w.hero.pos) });
 }
@@ -118,7 +124,8 @@ function hitAlong(w: World, a: { x: number; y: number }, b: { x: number; y: numb
   const s = w.spear;
   const C = CFG.spear;
   const r = phase === 'return' ? C.returnRadius : C.radius;
-  const gm = w.cur.loadout.gear.spearDamageMul;
+  const g = gearOf(w.cur);
+  const gm = g.spearDamageMul;
   for (const e of w.enemies) {
     if (!e.alive || e.hooked || s.hitIds.includes(e.id)) continue;
     if (distPointSeg(e.pos, a, b) > e.radius + r) continue;
@@ -128,8 +135,9 @@ function hitAlong(w: World, a: { x: number; y: number }, b: { x: number; y: numb
       damageEnemy(w, e, C.throwDamage * gm, 'throw', dir, C.knock * 0.5);
     } else {
       const bonus = returnBonus(w, e);
-      damageEnemy(w, e, (C.returnDamage + bonus) * gm, 'return', dir, C.knock);
+      damageEnemy(w, e, (C.returnDamage + bonus) * gm * g.returnDamageMul, 'return', dir, C.knock);
       if (bonus > 0) w.emit({ type: 'hookTear', pos: copy(e.pos), enemyId: e.id, amount: bonus });
+      onReturnHitGear(w, e);
       if (e.alive) onReturnHit(w, e);
     }
   }
