@@ -11,7 +11,9 @@
     "test:net": "tsx tests/net/run.ts",
     "server": "tsx server/index.ts",
     "test:e2e:coop": "npm run build && node tests/e2e/coop.cjs",
-    "test:profile": "tsx tests/profile/run.ts"
+    "test:profile": "tsx tests/profile/run.ts && tsx tests/profile/dbshape.ts",
+    "test:e2e:progress": "node tests/e2e/progress.cjs",
+    "test": "npm run test:sim && npm run test:profile && npm run test:net"
   },
   "dependencies": {
     "phaser": "^3.90.0",

@@ -11,7 +11,7 @@ import type { S2C } from '../../src/net/protocol';
 import { ClientProfileService, ServerProfileService, dbBackend, type DbLike, type ProfileSink } from '../../src/profile/clients';
 import { MemoryProfileStore, type ProfileStore } from '../../src/profile/store';
 import { FileProfileStore } from '../../server/profileStore';
-import { makeItem, newProfile, PROGRESSION, type Profile } from '../../src/profile/progression';
+import { gearStats, makeItem, newProfile, PROGRESSION, type Profile } from '../../src/profile/progression';
 import type { RewardNotice, SeriesState } from '../../src/profile/service';
 
 type Check = (name: string, ok: boolean, detail?: string) => void;
@@ -89,8 +89,11 @@ export default async function progressTests(check: Check) {
     const tal = pA2.inventory.find(i => i.slot === 'talisman')!;
     await sA.unequip('talisman');
     A.debug('skipTo', 'victory'); run(server, [A, B], 3);
+    // (prada nouă se poate echipa automat în slotul golit — regula applyReward; comparăm cu profilul salvat la restart)
+    const exp = gearStats(store.get('rw-A')!);
     A.restart(); run(server, [A, B], 3);
-    check('Node: fără talisman → expediția fără bonus', m.world.player(A.pid)!.loadout.gear.sealDurationMul === 1 && m.world.player(A.pid)!.loadout.gear.boltCdMul === 1);
+    check('Node: echipamentul schimbat în refugiu = loadout-ul expediției următoare', JSON.stringify(m.world.player(A.pid)!.loadout.gear) === JSON.stringify(exp), JSON.stringify(exp));
+    await sA.unequip('talisman');
     await sA.equip(tal.id);
     A.debug('skipTo', 'victory'); run(server, [A, B], 3);
     A.restart(); run(server, [A, B], 3);
@@ -294,11 +297,13 @@ export default async function progressTests(check: Check) {
     await pump([host, guest], 400);
     host.debug('skipTo', 'victory');
     await waitFor([host, guest], () => G.svc.profile!.claimed.length === 2);
+    // (prada nouă se poate echipa automat în slotul golit — regula applyReward; comparăm cu profilul de la restart)
+    const expected = gearStats(G.svc.profile!);
     guest.restart();
     await waitFor([host, guest], () => m.gen === 2);
     await pump([host, guest], 200);
     const lg2 = m.world.player(gpid)!.loadout.gear;
-    check('Room: talismanul scos în refugiu → expediția următoare fără bonus', lg2.sealDurationMul === 1 && lg2.boltCdMul === 1);
+    check('Room: echipamentul schimbat în refugiu = loadout-ul expediției următoare', JSON.stringify(lg2) === JSON.stringify(expected), `${JSON.stringify(lg2)} vs ${JSON.stringify(expected)}`);
     // Rebornul invitatului (local, în db-ul lui) nu atinge profilul gazdei.
     const hostDoc = cloud.get('data/users/user-H/profile');
     await G.svc.setFastXp(true);

@@ -504,7 +504,7 @@ export class GameServer {
    * Node: buildReward + applyReward pe profilul salvat (idempotent și la nivel de profil, prin `claimed`).
    */
   settle(m: Match) {
-    if (m.settledGen === m.gen) return;
+    if (m.settledGen === m.gen || !m.world.over) return;
     m.settledGen = m.gen;
     const victory = m.world.phase === 'victory';
     const store = this.opts.profiles;

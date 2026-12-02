@@ -155,6 +155,7 @@ export class GameScene extends Phaser.Scene {
 
   private requestRestart() {
     this.sfx.unlock();
+    this.refuge?.close();
     this.session?.restart();
   }
 
@@ -183,7 +184,7 @@ export class GameScene extends Phaser.Scene {
       this.renderer2.reset(w as unknown as World);
       const hs0 = toScreen(w.hero.pos.x, w.hero.pos.y);
       if (first) this.camPos = { ...hs0 };
-      if (!first && this.started) { this.sfx.play('start'); this.hud.showPlaying(); this.input2.reset(); }
+      if (!first && this.started) { this.refuge?.close(); this.sfx.play('start'); this.hud.showPlaying(); this.input2.reset(); }
     }
     if (this.started && s.status !== this.lastStatus) {
       this.lastStatus = s.status;
@@ -218,7 +219,8 @@ export class GameScene extends Phaser.Scene {
       return { x: p.x, y: p.y };
     };
 
-    if (this.started && !w.choosingMod && !w.over) {
+    if (this.started) this.hud.setSeries(s.series, s.pid);
+    if (this.started && !w.choosingMod && !w.over && !this.refuge?.isOpen) {
       s.sendInput(this.input2.sample(screenToIso, hero.aim));
     } else {
       // În meniuri: fără acțiuni și fără mers, dar eroul privește spre cursor.
@@ -241,6 +243,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleKey(code: string) {
+    if (this.refuge?.isOpen) return; // refugiul deschis: tastele de joc sunt blocate
     if (code === 'KeyM') { this.sfx.unlock(); this.hud.setMuted(this.sfx.toggleMute()); }
     if (code === 'KeyH') this.hud.toggleHelp();
     const w = this.view;

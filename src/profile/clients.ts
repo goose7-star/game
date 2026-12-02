@@ -200,6 +200,8 @@ const unwrap = (r: unknown): unknown => {
   if (!r || typeof r !== 'object') return r ?? null;
   const o = r as Record<string, unknown>;
   if ('charId' in o) return o;
+  // API-ul real claude.ai (db.d.ts): DocumentSnapshot { exists, data(): Record | undefined }.
+  if (typeof o.data === 'function') return o.exists === false ? null : unwrap((o.data as () => unknown)());
   for (const k of ['data', 'value', 'doc']) if (o[k] && typeof o[k] === 'object') return unwrap(o[k]);
   return null;
 };

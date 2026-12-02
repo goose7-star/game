@@ -125,7 +125,7 @@ function staticServer(dir, port) {
     execSync('npx vite build', { cwd: ROOT, stdio: 'ignore' });
   }
   const server = spawn(process.execPath, [path.join(ROOT, 'node_modules/tsx/dist/cli.mjs'), 'server/index.ts'], {
-    cwd: ROOT, env: { ...process.env, PORT: String(PORT) }, stdio: ['ignore', 'pipe', 'pipe'],
+    cwd: ROOT, env: { ...process.env, PORT: String(PORT), CDF_DATA_DIR: fs.mkdtempSync(path.join(require('node:os').tmpdir(), 'cdf-coop-')) }, stdio: ['ignore', 'pipe', 'pipe'],
   });
   let serverLog = '';
   server.stdout.on('data', d => { serverLog += d; });
