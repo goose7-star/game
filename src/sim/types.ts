@@ -1,0 +1,168 @@
+// Interfețe comune ale simulării (deținut de Atlas).
+// Regula de bază: nimic din src/sim nu importă Phaser sau DOM. Randarea citește această stare
+// și consumă world.events; simularea nu știe cum arată nimic.
+
+export interface Vec { x: number; y: number }
+
+/** Input-ul unui cadru, deja tradus în coordonate de lume. Acțiunile *Pressed sunt pe front (consumate de step). */
+export interface InputState {
+  /** Direcția de deplasare în coordonate de LUME (normalizată sau zero), deja convertită din WASD raportat la ecran. */
+  move: Vec;
+  /** Punctul de pe podea indicat de cursor, în coordonate de lume. */
+  aim: Vec;
+  meleePressed: boolean;
+  /** Clic dreapta: aruncă sulița dacă e în mână, altfel o recheamă. */
+  spearPressed: boolean;
+  dashPressed: boolean;
+}
+
+export type ModId = 'none' | 'split_hook' | 'ember_chain';
+
+export type Phase =
+  | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat';
+
+export interface Hero {
+  pos: Vec;
+  vel: Vec;
+  /** Direcția de privire (spre cursor). */
+  facing: Vec;
+  aim: Vec;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  /** Timp rămas din eschiva activă (s). */
+  dashT: number;
+  dashCd: number;
+  dashDir: Vec;
+  /** Invulnerabilitate rămasă (s) — din eschivă sau după o lovitură primită. */
+  invuln: number;
+  meleeCd: number;
+  /** Timp rămas din animația loviturii scurte (s) — pentru randare. */
+  meleeSwing: number;
+  meleeDir: Vec;
+  hurtFlash: number;
+  /** Încetinire temporară (de ex. când trage un inamic agățat). 1 = normal. */
+  speedMul: number;
+}
+
+export type SpearState = 'held' | 'flying' | 'embedded' | 'returning';
+export type SpearSurface = 'floor' | 'wall' | 'bell';
+
+export interface Spear {
+  state: SpearState;
+  pos: Vec;
+  /** Poziția din cadrul anterior — segmentul prev→pos e traseul real parcurs în cadru. */
+  prev: Vec;
+  /** Direcția de mișcare curentă (normalizată). */
+  dir: Vec;
+  /** Distanța rămasă până la înfigere (zbor). */
+  remaining: number;
+  surface: SpearSurface;
+  /** Inamicii loviți în faza curentă (zbor sau retur) — fiecare o singură dată pe fază. */
+  hitIds: number[];
+  /** Inamicul agățat de „Cârlig despicat” (id) sau null. */
+  hookedId: number | null;
+  /** Distanță acumulată pentru plasarea jarului pe traseu. */
+  trailAcc: number;
+  /** Timp de la ultima schimbare de stare (s) — pentru animații. */
+  stateT: number;
+  /** Lungimea traseului de retur parcurs (pentru statistici/efecte). */
+  returnDist: number;
+}
+
+export type EnemyKind = 'dummy' | 'grunt' | 'riveter' | 'boss';
+
+export type Telegraph =
+  /** Linie de tragere (Nituitor). locked = direcția nu mai urmărește eroul. */
+  | { kind: 'line'; from: Vec; dir: Vec; length: number; width: number; progress: number; locked: boolean }
+  /** Dreptunghi frontal (lovitura grea a Turnătorului). */
+  | { kind: 'rect'; origin: Vec; dir: Vec; length: number; width: number; progress: number }
+  /** Cerc de impact (de ex. lovitura unui Zgură). */
+  | { kind: 'circle'; center: Vec; radius: number; progress: number }
+  /** Inel care va porni din clopot (lovirea clopotului). */
+  | { kind: 'ring'; center: Vec; radius: number; progress: number };
+
+export interface Enemy {
+  id: number;
+  kind: EnemyKind;
+  pos: Vec;
+  vel: Vec;
+  facing: Vec;
+  radius: number;
+  hp: number;
+  maxHp: number;
+  alive: boolean;
+  /** Poate fi tras de „Cârlig despicat”. */
+  light: boolean;
+  /** Mașina de stări AI — valori libere, definite de Nyx. */
+  state: string;
+  stateT: number;
+  telegraph: Telegraph | null;
+  /** Fereastră de contraatac: primește daune mărite și randarea o arată. */
+  vulnerable: boolean;
+  stun: number;
+  hitFlash: number;
+  /** Împingere aplicată de lovituri, amortizată în timp. */
+  knock: Vec;
+  /** Agățat de suliță (poziția e controlată de suliță). */
+  hooked: boolean;
+  /** Cooldown pentru daunele de jar. */
+  emberCd: number;
+  /** Ținta nu primește daune decât de la sulița care se întoarce (manechinele din tutorial). */
+  returnOnly: boolean;
+  /** Date suplimentare libere pentru AI. */
+  ai: Record<string, number>;
+}
+
+export interface Projectile {
+  id: number;
+  pos: Vec;
+  vel: Vec;
+  radius: number;
+  damage: number;
+  life: number;
+}
+
+export type Hazard =
+  /** Dâră de jar lăsată de „Jar pe lanț”. Rănește inamicii. */
+  | { kind: 'ember'; pos: Vec; radius: number; life: number; maxLife: number }
+  /** Unda circulară a clopotului. Rănește eroul când banda trece peste el. */
+  | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean };
+
+export type PickupKind = 'heal' | 'relic';
+export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number }
+
+export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet';
+
+export type GameEvent =
+  | { type: 'hit'; pos: Vec; amount: number; source: DamageSource; enemyId: number; heavy: boolean; killed: boolean }
+  | { type: 'immune'; pos: Vec; enemyId: number }
+  | { type: 'heroHurt'; pos: Vec; amount: number; source: DamageSource }
+  | { type: 'kill'; pos: Vec; kind: EnemyKind; enemyId: number }
+  | { type: 'melee'; pos: Vec; dir: Vec; withSpear: boolean }
+  | { type: 'dash'; pos: Vec; dir: Vec }
+  | { type: 'spearThrow'; pos: Vec; dir: Vec }
+  | { type: 'spearEmbed'; pos: Vec; surface: SpearSurface }
+  | { type: 'spearRecall'; pos: Vec }
+  | { type: 'spearCatch'; pos: Vec }
+  | { type: 'hook'; pos: Vec; enemyId: number }
+  | { type: 'hookRelease'; pos: Vec; enemyId: number }
+  | { type: 'emberDrop'; pos: Vec }
+  | { type: 'telegraph'; pos: Vec; kind: Telegraph['kind']; enemyId: number }
+  | { type: 'rivetFire'; pos: Vec; dir: Vec }
+  | { type: 'bossSlam'; pos: Vec; dir: Vec }
+  | { type: 'bellToll'; pos: Vec; strong: boolean }
+  | { type: 'spawn'; pos: Vec; kind: EnemyKind; enemyId: number }
+  | { type: 'pickup'; pos: Vec; kind: PickupKind }
+  | { type: 'drop'; pos: Vec; kind: PickupKind }
+  | { type: 'phase'; phase: Phase }
+  | { type: 'modChosen'; mod: ModId }
+  | { type: 'message'; text: string; duration: number };
+
+export interface RunStats {
+  time: number;
+  kills: number;
+  returnHits: number;
+  damageTaken: number;
+}

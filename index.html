@@ -1,0 +1,24 @@
+<!doctype html>
+<html lang="ro">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Clopotul de Fier</title>
+  <style>
+    html, body { margin: 0; height: 100%; background: #0d0b0a; overflow: hidden; color: #eadbc8; font-family: Georgia, 'Times New Roman', serif; }
+    #game { position: fixed; inset: 0; }
+    #game canvas { display: block; outline: none; cursor: crosshair; }
+    #ui { position: fixed; inset: 0; pointer-events: none; }
+    #hud-bar { position: absolute; left: 16px; bottom: 16px; font-size: 15px; text-shadow: 0 1px 2px #000; }
+    #hud-msg { position: absolute; top: 18px; left: 50%; transform: translateX(-50%); font-size: 18px; transition: opacity .4s; text-align: center; text-shadow: 0 2px 4px #000; }
+    #screen { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; background: rgba(8,6,5,.72); pointer-events: auto; }
+    .panel { text-align: center; max-width: 640px; padding: 24px; }
+    button { pointer-events: auto; font: inherit; font-size: 18px; margin: 8px; padding: 10px 20px; background: #3a2414; color: #ffd8a0; border: 1px solid #b8742a; cursor: pointer; }
+  </style>
+</head>
+<body>
+  <div id="game"></div>
+  <div id="ui"></div>
+  <script type="module" src="/src/main.ts"></script>
+</body>
+</html>
