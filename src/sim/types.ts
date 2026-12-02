@@ -84,6 +84,11 @@ export interface Hero {
   /** Buffer de input: lovitură / eschivă apăsate puțin înainte de finalul cooldown-ului (s rămase). */
   meleeBuf?: number;
   dashBuf?: number;
+  /** Reîncărcarea Fulgerului (Q) / Sigiliului (E), în secunde rămase; *Max = valoarea de la ultima folosire (pentru HUD). */
+  boltCd?: number;
+  sealCd?: number;
+  boltCdMax?: number;
+  sealCdMax?: number;
 }
 
 export type SpearState = 'held' | 'flying' | 'embedded' | 'returning';
@@ -170,12 +175,14 @@ export type Hazard =
   /** Dâră de jar lăsată de „Jar pe lanț”. Rănește inamicii. */
   | { kind: 'ember'; pos: Vec; radius: number; life: number; maxLife: number; owner?: string }
   /** Unda circulară a clopotului. Rănește eroul când banda trece peste el. */
+  /** Sigiliu de jar (E): zonă de foc la sol. Rănește orice inamic; `owner` e jucătorul care l-a pus. */
+  | { kind: 'seal'; pos: Vec; radius: number; life: number; maxLife: number; owner: string; explosive: boolean; dmgMul: number; tickCd: number; ext: number }
   | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean; hitPids?: string[] };
 
 export type PickupKind = 'heal' | 'relic';
 export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number }
 
-export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet';
+export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet' | 'bolt' | 'seal';
 
 export type GameEvent = ({ pid?: string }) & (
   | { type: 'hit'; pos: Vec; amount: number; source: DamageSource; enemyId: number; heavy: boolean; killed: boolean }
@@ -203,6 +210,13 @@ export type GameEvent = ({ pid?: string }) & (
   | { type: 'phase'; phase: Phase }
   | { type: 'modChosen'; mod: ModId }
   | { type: 'message'; text: string; duration: number }
+  /** Fulger (Q). chain=true: salt către un alt inamic (rună „Fulger în lanț”). */
+  | { type: 'bolt'; from: Vec; to: Vec; chain: boolean }
+  | { type: 'sealPlace'; pos: Vec; radius: number; duration: number; explosive: boolean }
+  | { type: 'sealExpire'; pos: Vec }
+  | { type: 'sealExplode'; pos: Vec; radius: number }
+  /** Inamic tras de Cârlig printr-un sigiliu: se aprinde (daune bonus + ardere). */
+  | { type: 'ignite'; pos: Vec; enemyId: number }
   | { type: 'playerJoined'; pos: Vec });
 
 export interface RunStats {

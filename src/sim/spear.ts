@@ -118,16 +118,17 @@ function hitAlong(w: World, a: { x: number; y: number }, b: { x: number; y: numb
   const s = w.spear;
   const C = CFG.spear;
   const r = phase === 'return' ? C.returnRadius : C.radius;
+  const gm = w.cur.loadout.gear.spearDamageMul;
   for (const e of w.enemies) {
     if (!e.alive || e.hooked || s.hitIds.includes(e.id)) continue;
     if (distPointSeg(e.pos, a, b) > e.radius + r) continue;
     s.hitIds.push(e.id);
     const dir = norm(sub(b, a));
     if (phase === 'throw') {
-      damageEnemy(w, e, C.throwDamage, 'throw', dir, C.knock * 0.5);
+      damageEnemy(w, e, C.throwDamage * gm, 'throw', dir, C.knock * 0.5);
     } else {
       const bonus = returnBonus(w, e);
-      damageEnemy(w, e, C.returnDamage + bonus, 'return', dir, C.knock);
+      damageEnemy(w, e, (C.returnDamage + bonus) * gm, 'return', dir, C.knock);
       if (bonus > 0) w.emit({ type: 'hookTear', pos: copy(e.pos), enemyId: e.id, amount: bonus });
       if (e.alive) onReturnHit(w, e);
     }

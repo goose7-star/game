@@ -61,5 +61,20 @@ export const CFG = {
     /** Jar pe lanț: dâră pe traseul returului; ~24 daune/s inamicilor din ea, nu rănește eroul. */
     ember: { spacing: 18, radius: 26, life: 2.0, tickDamage: 6, tickCd: 0.25 },
   },
+  skills: {
+    /** Fulger (Q): ținta = inamicul cel mai apropiat de cursor, în `range` de la erou. */
+    bolt: { range: 380, damage: 22, cd: 3.5, knock: 120, chainRange: 180, chainMul: 0.7, jumps: 1, jumpsAltar: 2 },
+    /** Sigiliu de jar (E). */
+    seal: {
+      range: 320, radius: 70, duration: 4, cd: 8, tickDamage: 7, tickCd: 0.4,
+      explodeRadius: 110, explodeDamage: 40, explodeKnock: 380,
+      /** Sinergie: inamic tras de Cârlig prin sigiliu. */
+      igniteDamage: 10, burnTime: 2.5, burnTick: 4, burnTickCd: 0.5, igniteCd: 3,
+      /** Cât timp în plus (s, total) rămâne amețit un inamic eliberat în sigiliu. */
+      stunHoldMax: 1.0,
+      /** Jar pe lanț: fiecare picătură de dâră din sigiliu îl prelungește (s), până la un maxim total. */
+      emberExtend: 0.05, emberExtendMax: 1.0,
+    },
+  },
   hitstop: { light: 0.035, heavy: 0.07, finisher: 0.06 },
 } as const;

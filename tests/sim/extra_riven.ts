@@ -265,4 +265,205 @@ export default async function (t: any) {
     check('Returul lovește toți inamicii de pe traseu și doar pe ei', gs.every(g => hitIds.has(g.id)) && !hitIds.has(off.id) &&
       distPointSeg(off.pos, { x: -330, y: 220 }, aim) > 50);
   }
+
+  // ───────── Magii: Fulger (Q) și Sigiliu de jar (E) ─────────
+  const tank = (w: World, pos: Vec) => { const e = w.spawnEnemy('grunt', pos); e.hp = e.maxHp = 9999; return e; };
+  const press = (aim: Vec, k: 'skill1Pressed' | 'skill2Pressed') => input({ aim, [k]: true } as any);
+  const arena = (seed: number, loadout?: any, runes: string[] = []) => {
+    const w = new World(seed, { players: [{ id: 'A', name: 'A', loadout }, { id: 'B', name: 'B' }] });
+    clearEnemies(w);
+    w.director.clearT = -1e9;
+    for (const p of w.players) p.hero.pos = { x: p.id === 'A' ? 100 : 0, y: 380 };
+    (w.player('A') as any).runes.push(...runes);
+    w.drainEvents();
+    return w;
+  };
+  const gear = (o: any) => ({ permanentRunes: [], level: 1, gear: { sealDurationMul: 1, boltCdMul: 1, spearDamageMul: 1, maxHpBonus: 0, ...o } });
+  const hitsOf = (ev: GameEvent[], src: string) => ev.filter((e: any) => e.type === 'hit' && e.source === src) as any[];
+
+  {
+    // Fulger fără țintă: nu se consumă.
+    const w = fresh(40);
+    w.hero.pos = { x: 0, y: 380 };
+    w.step(DT, press({ x: 0, y: 200 }, 'skill1Pressed'));
+    check('Fulger fără țintă nu consumă reîncărcarea', (w.hero.boltCd ?? 0) === 0 && !w.drainEvents().some(e => e.type === 'bolt'));
+    // Fără rună: lovește doar ținta, ~22 daune; al doilea inamic (aproape) neatins.
+    const a = tank(w, { x: 0, y: 250 }), b = tank(w, { x: 80, y: 250 });
+    w.drainEvents();
+    w.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    const ev = w.drainEvents();
+    const bolts = ev.filter(e => e.type === 'bolt') as any[];
+    check('Fulger lovește ținta de la cursor (~22), fără salt', bolts.length === 1 && !bolts[0].chain && a.hp === a.maxHp - 22 && b.hp === b.maxHp && bolts[0].pid === 'p1',
+      `hp=${a.maxHp - a.hp}`);
+    check('Fulger: reîncărcare ~3.5 s', Math.abs((w.hero.boltCd ?? 0) - 3.5) < 0.05, `cd=${w.hero.boltCd}`);
+    w.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    check('Fulger nu se poate repeta în reîncărcare', !w.drainEvents().some(e => e.type === 'bolt'));
+    check('Fulger respectă raza (inamic prea departe = fără țintă)', (() => {
+      const w2 = fresh(41); w2.hero.pos = { x: 0, y: 380 }; const far = tank(w2, { x: 400, y: -100 });
+      w2.step(DT, press(far.pos, 'skill1Pressed')); return (w2.hero.boltCd ?? 0) === 0;
+    })());
+  }
+  {
+    // Cu rună: salt la cel mai apropiat alt inamic cu 70% daune.
+    const w = fresh(42);
+    w.hero.pos = { x: 0, y: 380 };
+    w.player('p1')!.runes.push('chain_bolt');
+    const a = tank(w, { x: 0, y: 250 }), b = tank(w, { x: 100, y: 250 }), far = tank(w, { x: -300, y: 150 });
+    w.drainEvents();
+    w.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    const bolts = w.drainEvents().filter(e => e.type === 'bolt') as any[];
+    check('Fulger în lanț: 1 salt, 70% daune, doar la cel apropiat',
+      bolts.length === 2 && bolts[1].chain && a.hp === a.maxHp - 22 && b.hp === b.maxHp - 15 && far.hp === far.maxHp,
+      `lanț=${bolts.length} b=${b.maxHp - b.hp}`);
+    // altarBonus > 1: 2 salturi și daune mărite.
+    const w2 = fresh(43);
+    w2.hero.pos = { x: 0, y: 380 };
+    const p = w2.player('p1')!; p.runes.push('chain_bolt'); p.altarBonus = 1.25;
+    tank(w2, { x: 0, y: 250 }); tank(w2, { x: 100, y: 250 }); tank(w2, { x: 200, y: 250 });
+    w2.drainEvents();
+    w2.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    const ev2 = w2.drainEvents();
+    check('Fulger în lanț cu altarBonus: 2 salturi, daune ×1.25',
+      ev2.filter(e => e.type === 'bolt').length === 3 && hitsOf(ev2, 'bolt')[0].amount === Math.round(22 * 1.25));
+  }
+  {
+    // gear.boltCdMul = 0.7
+    const w = fresh(44);
+    w.hero.pos = { x: 0, y: 380 };
+    w.player('p1')!.loadout.gear.boltCdMul = 0.7;
+    tank(w, { x: 0, y: 250 });
+    w.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    check('boltCdMul 0.7 scurtează reîncărcarea (3.5 → 2.45 s)', Math.abs((w.hero.boltCd ?? 0) - 2.45) < 0.05, `cd=${w.hero.boltCd}`);
+    // Magia blocată: căzut / alege rună.
+    const w2 = fresh(45); w2.hero.pos = { x: 0, y: 380 }; tank(w2, { x: 0, y: 250 });
+    w2.player('p1')!.choosingRune = true;
+    w2.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    const blockedRune = (w2.hero.boltCd ?? 0) === 0;
+    w2.player('p1')!.choosingRune = false; w2.hero.alive = false; w2.hero.hp = 0;
+    w2.step(DT, press({ x: 0, y: 250 }, 'skill1Pressed'));
+    check('Magia blocată cât alegi runa sau cât eroul e căzut', blockedRune && (w2.hero.boltCd ?? 0) === 0);
+  }
+  {
+    // Sigiliu: durată, rază de plasare, daune, explozie doar cu runa.
+    const mkSeal = (g: any, runes: string[]) => {
+      const w = fresh(46);
+      w.hero.pos = { x: 0, y: 380 };
+      w.player('p1')!.loadout.gear = { sealDurationMul: 1, boltCdMul: 1, spearDamageMul: 1, maxHpBonus: 0, ...g };
+      w.player('p1')!.runes.push(...runes);
+      w.step(DT, press({ x: 0, y: 150 }, 'skill2Pressed')); // dincolo de rază: se limitează la 320
+      return w;
+    };
+    const lifeOf = (w: World, until: number) => {
+      let t = 0;
+      while (t < until && w.hazards.some(h => h.kind === 'seal')) { w.step(DT, input()); t += DT; }
+      return t;
+    };
+    const w1 = mkSeal({}, []);
+    const seal = w1.hazards.find(h => h.kind === 'seal') as any;
+    check('Sigiliu plasat la cursor, limitat la ~320 de erou; reîncărcare 8 s', !!seal && Math.hypot(seal.pos.x, seal.pos.y - 380) <= 320.5 && Math.abs((w1.hero.sealCd ?? 0) - 8) < 0.05,
+      `pos=(${seal?.pos.x.toFixed(0)},${seal?.pos.y.toFixed(0)})`);
+    const t1 = lifeOf(w1, 10);
+    const w2 = mkSeal({ sealDurationMul: 1.5 }, []);
+    const t2 = lifeOf(w2, 10);
+    check('Sigiliul durează ~4 s, iar cu sealDurationMul 1.5 ~6 s', Math.abs(t1 - 4) < 0.2 && Math.abs(t2 - 6) < 0.2, `t1=${t1.toFixed(2)} t2=${t2.toFixed(2)}`);
+    // Daune periodice
+    const w3 = mkSeal({}, []);
+    const sp = (w3.hazards.find(h => h.kind === 'seal') as any).pos;
+    const e3 = tank(w3, { ...sp }); e3.stun = 100; e3.vulnerable = false; // nemișcat
+    w3.drainEvents();
+    run(w3, 1, () => input());
+    check('Sigiliul rănește periodic inamicii din el', e3.hp < e3.maxHp - 15, `daune=${e3.maxHp - e3.hp}`);
+    // Explozie doar cu runa
+    const expl = (runes: string[]) => {
+      const w = mkSeal({}, runes);
+      const s = (w.hazards.find(h => h.kind === 'seal') as any).pos;
+      const e = tank(w, { x: s.x + 100, y: s.y }); // în afara razei sigiliului (70), în raza exploziei (110)
+      e.stun = 100;
+      const evs: GameEvent[] = [];
+      for (let i = 0; i < 5 * 60; i++) { w.step(DT, input()); evs.push(...w.drainEvents()); }
+      return { e, evs };
+    };
+    const noRune = expl([]), withRune = expl(['explosive_seal']);
+    check('Explozia sigiliului doar cu runa „Jar exploziv”',
+      !noRune.evs.some(e => e.type === 'sealExplode') && noRune.evs.some(e => e.type === 'sealExpire') &&
+      withRune.evs.some(e => e.type === 'sealExplode') && hitsOf(withRune.evs, 'seal').length === 1 && hitsOf(withRune.evs, 'seal')[0].amount >= 40 &&
+      hitsOf(noRune.evs, 'seal').length === 0);
+  }
+
+  // ───────── Duo: A pune sigiliul, B trage cu Cârligul un monstru în el ─────────
+  {
+    const w = arena(50);
+    const A = w.player('A')!, B = w.player('B')!;
+    A.runes.length = 0; B.mod = 'split_hook';
+    const a2 = { x: 300, y: 0 };
+    const stepAll = (iA: any, iB: any) => { w.step(DT, { A: iA, B: iB }); return w.drainEvents(); };
+    stepAll(input({ aim: a2 }), input({ aim: a2, spearPressed: true }));
+    for (let i = 0; i < 120 && B.spear.state !== 'embedded'; i++) stepAll(input({ aim: a2 }), input({ aim: a2 }));
+    const sp = { ...B.spear.pos }, hp = { ...B.hero.pos };
+    const mid = { x: (sp.x + hp.x) / 2, y: (sp.y + hp.y) / 2 };
+    const r = w.spawnEnemy('riveter', mid); r.hp = r.maxHp = 500;
+    w.drainEvents();
+    const all: GameEvent[] = [];
+    all.push(...stepAll(press(mid, 'skill2Pressed'), input({ aim: a2, spearPressed: true })));
+    for (let i = 0; i < 150 && B.spear.state !== 'held'; i++) all.push(...stepAll(input({ aim: mid }), input({ aim: a2 })));
+    const place = all.find(e => e.type === 'sealPlace');
+    const ign = all.find(e => e.type === 'ignite') as any;
+    const hook = all.find(e => e.type === 'hook');
+    const emberHits = hitsOf(all, 'ember');
+    check('Duo: sigiliul lui A are pid A, cârligul și aprinderea au pid B',
+      !!place && place.pid === 'A' && !!hook && hook.pid === 'B' && !!ign && ign.pid === 'B' && ign.enemyId === r.id,
+      `place=${place?.pid} hook=${hook?.pid} ignite=${ign?.pid}`);
+    check('Duo: inamicul aprins arde (daune ember după ignite) și ambii jucători văd aceeași viață',
+      emberHits.length >= 2 && r.hp < r.maxHp && w.enemyById(r.id) === r && A.hero.hp > 0 && B.hero.hp > 0,
+      `daune=${r.maxHp - r.hp}`);
+    // Atribuire: ticurile sigiliului pe A (cât e în sigiliu), arderea pe B.
+    check('Duo: daunele sigiliului sunt atribuite lui A, arderea lui B',
+      emberHits.some(e => e.pid === 'A') && emberHits.some(e => e.pid === 'B'));
+  }
+  {
+    // Eliberat amețit în sigiliu rămâne amețit mai mult decât stun-ul normal.
+    const mk = (inSeal: boolean) => {
+      const w = fresh(51);
+      w.hero.pos = { x: 0, y: 380 };
+      const e = w.spawnEnemy('riveter', { x: 0, y: 250 }); e.hp = e.maxHp = 9999;
+      if (inSeal) w.step(DT, press({ x: 0, y: 250 }, 'skill2Pressed'));
+      e.stun = 0.5;
+      let t = 0;
+      while (t < 3 && (e.stun > 0 || e.state === 'stunned')) { w.step(DT, input()); t += DT; }
+      return t;
+    };
+    const free = mk(false), held = mk(true);
+    check('Amețit în sigiliu rămâne amețit în plus (max ~1 s)', held > free + 0.7 && held < free + 1.4, `fără=${free.toFixed(2)} în sigiliu=${held.toFixed(2)}`);
+  }
+  {
+    // Jar pe lanț prelungește sigiliul prin care trece dâra.
+    const run1 = (mod: ModId) => {
+      const w = fresh(52, mod);
+      w.hero.pos = { x: 0, y: 380 };
+      const a2 = { x: 300, y: 0 };
+      throwAndEmbed(w, a2);
+      const mid = { x: (w.spear.pos.x + w.hero.pos.x) / 2, y: (w.spear.pos.y + w.hero.pos.y) / 2 };
+      w.step(DT, press(mid, 'skill2Pressed'));
+      w.step(DT, input({ aim: a2, spearPressed: true }));
+      until(w, w => w.spear.state === 'held', () => input({ aim: a2 }), 2);
+      return (w.hazards.find(h => h.kind === 'seal') as any)?.life ?? 0;
+    };
+    const base = run1('none'), ext = run1('ember_chain');
+    check('Jar pe lanț prelungește puțin sigiliul străbătut', ext > base + 0.2 && ext < base + 1.1, `bază=${base.toFixed(2)} cu jar=${ext.toFixed(2)}`);
+  }
+  {
+    // gear.spearDamageMul se aplică suliței; fără el, mecanica rămâne cea veche (24 la retur).
+    const dmg = (mul: number) => {
+      const w = fresh(53);
+      w.hero.pos = { x: 0, y: 380 };
+      w.player('p1')!.loadout.gear.spearDamageMul = mul;
+      const aim = { x: 300, y: 0 };
+      throwAndEmbed(w, aim);
+      const g = tank(w, { x: (w.spear.pos.x + w.hero.pos.x) / 2, y: (w.spear.pos.y + w.hero.pos.y) / 2 });
+      w.step(DT, input({ aim, spearPressed: true }));
+      const ev = until(w, w => w.spear.state === 'held', () => input({ aim }), 2);
+      return hitsOf(ev, 'return')[0]?.amount ?? 0;
+    };
+    check('spearDamageMul se aplică returului (24 → 36 la ×1.5)', dmg(1) === CFG.spear.returnDamage && dmg(1.5) === Math.round(CFG.spear.returnDamage * 1.5), `${dmg(1)} / ${dmg(1.5)}`);
+  }
 }

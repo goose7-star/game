@@ -6,6 +6,7 @@ import { CFG } from './config';
 import { add, copy, dist, len, norm, scale, sub } from './math';
 import type { Enemy, Vec } from './types';
 import { damageEnemy, damageHero, type World } from './world';
+import { extendSealsAt, igniteIfInSeal } from './skills';
 
 /** Daune suplimentare ale returului pentru ținta dată (Cârlig despicat pe ținte grele). */
 export function returnBonus(w: World, e: Enemy): number {
@@ -37,6 +38,7 @@ export function onReturnStep(w: World, from: Vec, to: Vec) {
       e.vel = { x: 0, y: 0 };
       e.knock = { x: 0, y: 0 };
       e.telegraph = null;
+      igniteIfInSeal(w, e);
     } else {
       // Inamicul agățat a murit în timpul tragerii (jar, altă sursă): eliberăm eroul imediat.
       if (e) e.hooked = false;
@@ -53,6 +55,7 @@ export function onReturnStep(w: World, from: Vec, to: Vec) {
       const p = { x: from.x + (to.x - from.x) * t, y: from.y + (to.y - from.y) * t };
       w.hazards.push({ kind: 'ember', pos: p, radius: C.radius, life: C.life, maxLife: C.life, owner: w.cur.id });
       w.emit({ type: 'emberDrop', pos: copy(p) });
+      extendSealsAt(w, p);
     }
   }
 }
@@ -109,5 +112,5 @@ export function updateHazards(w: World, dt: number) {
       w.cur = w.players[0];
     }
   }
-  w.hazards = w.hazards.filter(hz => (hz.kind === 'ember' ? hz.life > 0 : hz.r < hz.maxR));
+  w.hazards = w.hazards.filter(hz => (hz.kind === 'ember' || hz.kind === 'seal' ? hz.life > 0 : hz.r < hz.maxR));
 }
