@@ -2,10 +2,13 @@
 import { CFG } from './config';
 import { makeRng, v, copy, len, dist, norm, sub, scale, add } from './math';
 import type {
-  DamageSource, Enemy, EnemyKind, GameEvent, Hazard, Hero, InputState, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec,
+  ControlMode, DamageSource, Enemy, PlayerLoadout, RuneId, EnemyKind, GameEvent, Hazard, Hero, InputState, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec,
 } from './types';
+import { NO_GEAR } from './types';
 import { updateHero } from './hero';
+import { bellArenaGeom, confineGeom, inObstacle, insideGeom, type RoomGeom } from './geom';
 import { updateSpear } from './spear';
+import { updateSkills, updateSkillEffects } from './skills';
 import { updateHazards } from './mods';
 import { updateEnemies, makeEnemy } from './enemies';
 import { updateDirector, initDirector, debugSkipTo, type DirectorState } from './director';
@@ -25,6 +28,17 @@ export interface Player {
   stats: RunStats;
   /** Ultimul input primit (serverul îl reaplică dacă un pachet întârzie). */
   lastInput: InputState;
+  /** Runele active în expediția curentă (permanente + cea aleasă la altar). */
+  runes: RuneId[];
+  /** Jucătorul își alege runa la Altarul Runelor (doar el). */
+  choosingRune: boolean;
+  /** Bonus temporar de la altar când ambele rune sunt deja permanente (multiplicator de daune magice). */
+  altarBonus: number;
+  loadout: PlayerLoadout;
+  /** Modul de control ales de jucător (manual / auto-luptă / auto-dungeon). */
+  mode: ControlMode;
+  /** Ce face automatizarea acum, pentru HUD („Evită unda”, „Așteaptă colegul”). */
+  botStatus: string;
 }
 
 export function emptyInput(): InputState {
@@ -60,6 +74,8 @@ export class World {
   pickups: Pickup[] = [];
   events: GameEvent[] = [];
   phase: Phase = 'tutorial';
+  /** Geometria camerei curente (arena clopotului în prototip; camerele de dungeon o înlocuiesc). */
+  geom: RoomGeom = bellArenaGeom();
   /** Îngheț scurt la impact („hitstop”). */
   hitstop = 0;
   time = 0;
@@ -68,17 +84,17 @@ export class World {
   director: DirectorState;
   private nextId = 1;
 
-  constructor(seed = 1234, opts: { mod?: ModId; players?: { id: string; name: string }[] } = {}) {
+  constructor(seed = 1234, opts: { mod?: ModId; players?: { id: string; name: string; loadout?: PlayerLoadout }[] } = {}) {
     this.rng = makeRng(seed);
     const list = opts.players && opts.players.length ? opts.players : [{ id: 'p1', name: 'Vânător' }];
-    for (const p of list) this.addPlayer(p.id, p.name);
+    for (const p of list) this.addPlayer(p.id, p.name, (p as { loadout?: PlayerLoadout }).loadout);
     this.cur = this.players[0];
     if (opts.mod) for (const p of this.players) p.mod = opts.mod;
     this.director = initDirector(this);
   }
 
   /** Adaugă un jucător (sau îl reconectează dacă există deja). */
-  addPlayer(id: string, name: string): Player {
+  addPlayer(id: string, name: string, loadout?: PlayerLoadout): Player {
     const ex = this.players.find(p => p.id === id);
     if (ex) { ex.connected = true; ex.name = name; return ex; }
     const slot = [0, 1, 2, 3].find(s => !this.players.some(p => p.slot === s)) ?? this.players.length;
@@ -88,7 +104,12 @@ export class World {
     const p: Player = {
       id, slot, name, hero: makeHero(pos), spear: makeSpear(pos), mod: 'none', choosingMod: false, connected: true,
       stats: { time: 0, kills: 0, returnHits: 0, damageTaken: 0 }, lastInput: emptyInput(),
+      runes: [...(loadout?.permanentRunes ?? [])], choosingRune: false, altarBonus: 1,
+      loadout: loadout ?? { permanentRunes: [], gear: { ...NO_GEAR }, level: 1 },
+      mode: 'manual', botStatus: '',
     };
+    p.hero.maxHp += p.loadout.gear.maxHpBonus;
+    p.hero.hp = p.hero.maxHp;
     this.players.push(p);
     if (!this.cur) this.cur = p;
     this.emit({ type: 'playerJoined', pid: id, pos: copy(pos) });
@@ -168,11 +189,12 @@ export class World {
    */
   step(dt: number, inputs: InputState | Record<string, InputState>) {
     dt = Math.min(dt, 1 / 30);
+    currentWorld = this;
     const map: Record<string, InputState> = isInput(inputs) ? { [this.players[0]?.id]: inputs } : inputs;
     for (const p of this.players) {
       const inp = map[p.id];
       if (inp) p.lastInput = inp;
-      else p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false };
+      else p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false, skill1Pressed: false, skill2Pressed: false };
       if (!p.connected) p.lastInput = { ...emptyInput(), aim: p.lastInput.aim };
     }
     if (this.over) return;
@@ -190,13 +212,16 @@ export class World {
       const inp = p.choosingMod ? { ...emptyInput(), aim: p.lastInput.aim } : p.lastInput;
       updateHero(this, inp, dt);
       updateSpear(this, inp, dt);
-      p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false };
+      updateSkills(this, inp, dt);
+      p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false, skill1Pressed: false, skill2Pressed: false };
     }
     this.cur = this.players[0];
     updateEnemies(this, dt);
     this.cur = this.players[0];
     updateProjectiles(this, dt);
     updateHazards(this, dt);
+    updateSkillEffects(this, dt);
+    this.cur = this.players[0];
     updatePickups(this, dt);
     resolveCollisions(this);
     updateDirector(this, dt);
@@ -213,30 +238,20 @@ function isInput(x: unknown): x is InputState {
   return !!x && typeof x === 'object' && 'move' in (x as object) && 'aim' in (x as object);
 }
 
-/** Ține un punct în arenă și în afara clopotului. Returnează true dacă a fost corectat de perete. */
-export function confine(p: Vec, r: number): boolean {
-  let hit = false;
-  const R = CFG.arena.radius - r;
-  const d = len(p);
-  if (d > R) {
-    p.x *= R / d; p.y *= R / d;
-    hit = true;
-  }
-  const B = CFG.arena.bellRadius + r;
-  const db = len(p);
-  if (db < B) {
-    const n = db > 1e-3 ? scale(p, 1 / db) : v(1, 0);
-    p.x = n.x * B; p.y = n.y * B;
-  }
-  return hit;
+/** Ține un punct în camera curentă și în afara obstacolelor. Returnează true dacă a atins peretele. */
+export function confine(p: Vec, r: number, w?: World): boolean {
+  return confineGeom((w ?? currentWorld)?.geom ?? bellArenaGeom(), p, r);
 }
+
+/** Lumea activă (setată la fiecare pas) — pentru apelurile vechi confine(p, r) fără World. */
+let currentWorld: World | null = null;
 
 function updateProjectiles(w: World, dt: number) {
   for (const p of w.projectiles) {
     p.pos.x += p.vel.x * dt;
     p.pos.y += p.vel.y * dt;
     p.life -= dt;
-    if (len(p.pos) > CFG.arena.radius || len(p.pos) < CFG.arena.bellRadius) p.life = 0;
+    if (!insideGeom(w.geom, p.pos) || inObstacle(w.geom, p.pos)) p.life = 0;
     for (const pl of w.players) {
       const h = pl.hero;
       if (p.life <= 0 || !h.alive || dist(p.pos, h.pos) >= p.radius + h.radius) continue;
@@ -306,9 +321,9 @@ function resolveCollisions(w: World) {
       }
     }
   }
-  confine(h.pos, h.radius);
+  confine(h.pos, h.radius, w);
   }
-  for (const e of w.enemies) if (!e.hooked) confine(e.pos, e.radius);
+  for (const e of w.enemies) if (!e.hooked) confine(e.pos, e.radius, w);
 }
 
 /** Aplică daune unui inamic. Toate sursele trec pe aici ca regulile să fie unitare. */

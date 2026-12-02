@@ -14,9 +14,42 @@ export interface InputState {
   /** Clic dreapta: aruncă sulița dacă e în mână, altfel o recheamă. */
   spearPressed: boolean;
   dashPressed: boolean;
+  /** Q — prima magie (Fulger). */
+  skill1Pressed?: boolean;
+  /** E — a doua magie (Sigiliu de jar). */
+  skill2Pressed?: boolean;
+  /** Input-ul vine de la un jucător uman (nu de la automatizare) — folosit pentru preluarea controlului. */
+  manual?: boolean;
 }
 
 export type ModId = 'none' | 'split_hook' | 'ember_chain';
+
+/** Runele magice: „Fulger în lanț” (sare la un inamic apropiat) și „Jar exploziv” (sigiliul explodează la expirare). */
+export type RuneId = 'chain_bolt' | 'explosive_seal';
+
+/** Bonusurile active ale echipamentului (calculate de profil din obiectele echipate cu cerința de nivel îndeplinită). */
+export interface GearStats {
+  /** Multiplicator al duratei Sigiliului de jar (1 = normal). */
+  sealDurationMul: number;
+  /** Multiplicator al timpului de reîncărcare al Fulgerului (1 = normal; 0.7 = cu 30% mai scurt). */
+  boltCdMul: number;
+  /** Multiplicator al daunelor suliței. */
+  spearDamageMul: number;
+  /** Viață maximă în plus. */
+  maxHpBonus: number;
+}
+
+export const NO_GEAR: GearStats = { sealDurationMul: 1, boltCdMul: 1, spearDamageMul: 1, maxHpBonus: 0 };
+
+/** Ce aduce un jucător în partidă din profilul persistent (decis de server la intrare). */
+export interface PlayerLoadout {
+  /** Runele permanente (deblocate prin reborn) — active din prima cameră. */
+  permanentRunes: RuneId[];
+  gear: GearStats;
+  level: number;
+}
+
+export type ControlMode = 'manual' | 'auto_combat' | 'auto_dungeon';
 
 export type Phase =
   | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat';

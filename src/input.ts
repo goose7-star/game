@@ -7,6 +7,8 @@ export class InputController {
   private melee = false;
   private spear = false;
   private dash = false;
+  private skill1 = false;
+  private skill2 = false;
   /** Poziția cursorului în pixeli CSS relativ la canvas. */
   private mouse: Vec = { x: 0, y: 0 };
   private hasMouse = false;
@@ -32,6 +34,8 @@ export class InputController {
     if (e.repeat) return;
     this.keys.add(k);
     if (k === 'Space') this.dash = true;
+    if (k === 'KeyQ') this.skill1 = true;
+    if (k === 'KeyE') this.skill2 = true;
     this.uiPresses.push(k);
   };
 
@@ -58,7 +62,7 @@ export class InputController {
   /** La pierderea focusului: nicio tastă nu rămâne „blocată”. */
   reset = () => {
     this.keys.clear();
-    this.melee = this.spear = this.dash = false;
+    this.melee = this.spear = this.dash = this.skill1 = this.skill2 = false;
     this.leftHeld = false;
   };
 
@@ -77,13 +81,21 @@ export class InputController {
     const aim = this.hasMouse
       ? (() => { const p = screenToIso(this.mouse.x, this.mouse.y); return toWorld(p.x, p.y); })()
       : fallbackAim;
-    const out: InputState = { move, aim, meleePressed: this.melee, spearPressed: this.spear, dashPressed: this.dash };
-    this.melee = this.spear = this.dash = false;
+    const out: InputState = {
+      move, aim, meleePressed: this.melee, spearPressed: this.spear, dashPressed: this.dash,
+      skill1Pressed: this.skill1, skill2Pressed: this.skill2, manual: true,
+    };
+    this.melee = this.spear = this.dash = this.skill1 = this.skill2 = false;
     return out;
   }
 
   /** Golește acțiunile pe front (de ex. când jocul e în pauză sau într-un meniu). */
-  flushActions() { this.melee = this.spear = this.dash = false; }
+  flushActions() { this.melee = this.spear = this.dash = this.skill1 = this.skill2 = false; }
+
+  /** O tastă de deplasare e ținută acum (pentru preluarea controlului din modurile automate). */
+  get movingKeys(): boolean {
+    return ['KeyW', 'KeyA', 'KeyS', 'KeyD', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].some(k => this.keys.has(k));
+  }
 
   takeUiPresses(): string[] {
     const p = this.uiPresses;

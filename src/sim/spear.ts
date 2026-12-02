@@ -2,6 +2,7 @@
 import { CFG } from './config';
 import { add, clamp, copy, dist, dirTo, len, norm, scale, segCircleEnter, sub, distPointSeg } from './math';
 import type { InputState } from './types';
+import { segHit } from './geom';
 import { onReturnHit, onReturnStep, onCatch, returnBonus } from './mods';
 import { damageEnemy, type World } from './world';
 
@@ -28,17 +29,11 @@ export function updateSpear(w: World, input: InputState, dt: number) {
       let next = add(s.pos, scale(s.dir, step));
       s.remaining -= step;
       let embedSurface: 'floor' | 'wall' | 'bell' | null = s.remaining <= 0 ? 'floor' : null;
-      // Clopotul oprește sulița (cu un „dang”).
-      const tb = segCircleEnter(s.pos, next, { x: 0, y: 0 }, CFG.arena.bellRadius + 2);
-      if (tb !== null && tb > 0) {
-        next = add(s.pos, scale(sub(next, s.pos), tb));
-        embedSurface = 'bell';
-      }
-      // Peretele arenei: se înfige puțin înăuntru, ca să rămână mereu recuperabilă.
-      const wallR = CFG.arena.radius - 14;
-      if (len(next) > wallR) {
-        next = scale(norm(next), wallR);
-        embedSurface = 'wall';
+      // Obstacolele (clopotul) și pereții camerei opresc sulița; se înfige puțin înăuntru, ca să rămână recuperabilă.
+      const hit = segHit(w.geom, s.pos, next, 14);
+      if (hit) {
+        next = add(s.pos, scale(sub(next, s.pos), hit.t));
+        embedSurface = hit.surface === 'bell' ? 'bell' : 'wall';
       }
       hitAlong(w, s.pos, next, 'throw');
       s.pos = next;
