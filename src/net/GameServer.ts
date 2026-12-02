@@ -238,29 +238,35 @@ export class GameServer {
       if (refresh || st.n < (lossy ? 3 : 1)) { w[key] = v; st.n++; }
     }
     base = { ...base, w };
-    const build = (list: WireEv[], hz: unknown[] = base.hz as unknown[]) => {
-      // Schemele necesare: cele noi pentru acest client (pe transport cu pierderi: de 3 ori + toate la fiecare 20 snapshot-uri).
-      const used = new Set(m.enc.used);
-      for (const e of list) schemasIn(e.enc, used);
-      const need: number[] = [];
-      const every = lossy && c.snapsSent % 20 === 0;
-      for (const id of used) if (every || (c.schemaSent.get(id) ?? 0) < (lossy ? 3 : 1)) need.push(id);
-      const snap: WireSnapshot = { ...base, hz, ev: list.map(e => e.enc), a: acks };
-      if (need.length) snap.sc = m.enc.table(need);
-      return { snap, need };
-    };
-    let { snap, need } = build(evs);
+    // Schemele necesare merg în mesaje „sc” separate (bucăți ≤ 3000 o), înaintea snapshot-ului.
+    // Pe transport cu pierderi: fiecare schemă de 3 ori + toate cele folosite la fiecare 20 de snapshot-uri.
+    const used = new Set(m.enc.used);
+    for (const e of evs) schemasIn(e.enc, used);
+    const every = lossy && c.snapsSent % 20 === 0;
+    let chunk: Record<number, string[]> = {}, bytes = 0;
+    const flush = () => { if (bytes) this.send(c, { t: 'sc', sc: chunk }); chunk = {}; bytes = 0; };
+    for (const id of used) {
+      if (!every && (c.schemaSent.get(id) ?? 0) >= (lossy ? 3 : 1)) continue;
+      c.schemaSent.set(id, (c.schemaSent.get(id) ?? 0) + 1);
+      const keys = m.enc.schemas[id];
+      const b = jsonBytes(keys) + 8;
+      if (bytes + b > 3000) flush();
+      chunk[id] = keys; bytes += b;
+    }
+    flush();
+    const build = (list: WireEv[], hz: unknown[] = base.hz as unknown[]): WireSnapshot => ({ ...base, hz, ev: list.map(e => e.enc), a: acks });
+    let snap = build(evs);
     if (max && jsonBytes(snap) > max) {
       // Prea mare pentru transport (room: 4 KiB): întâi renunțăm la evenimentele cosmetice, apoi la jarul vechi.
       const important = new Set(['phase', 'message', 'kill', 'modChosen', 'heroHurt', 'pickup', 'playerJoined']);
       const typeOf = (e: WireEv) => { const a = e.enc as unknown[]; const keys = m.enc.schemas[a[0] as number]; const i = keys.indexOf('type'); return String(a[i + 1]); };
       evs = evs.filter(e => important.has(typeOf(e)));
-      ({ snap, need } = build(evs));
+      snap = build(evs);
       let hz = base.hz as unknown[];
-      while (jsonBytes(snap) > max && hz.length) { hz = hz.slice(Math.ceil(hz.length / 4)); ({ snap, need } = build(evs, hz)); }
-      if (jsonBytes(snap) > max) ({ snap, need } = build([], []));
+      while (jsonBytes(snap) > max && hz.length) { hz = hz.slice(Math.ceil(hz.length / 4)); snap = build(evs, hz); }
+      if (jsonBytes(snap) > max) snap = build([], []);
+      if (jsonBytes(snap) > max) this.opts.log?.(`snapshot prea mare (${jsonBytes(snap)} o) pentru ${m.code}`);
     }
-    for (const id of need) c.schemaSent.set(id, (c.schemaSent.get(id) ?? 0) + 1);
     c.snapsSent++;
     this.send(c, snap);
   }

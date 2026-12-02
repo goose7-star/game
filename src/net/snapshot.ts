@@ -30,7 +30,9 @@
 // suprascrisă local, ca reticulul să nu întârzie).
 //
 // Formatul de pe fir: fiecare obiect devine [idSchemă, v1, v2, …], unde schema (lista cheilor) e trimisă în `sc`
-// prima dată când apare (pe transport cu pierderi: de 3 ori + periodic). Array-urile reale: [-1, …elemente].
+// într-un mesaj separat {t:'sc'} prima dată când apare (pe transport cu pierderi: de 3 ori + periodic).
+// Array-urile reale: [-1, …elemente]. Booleenii din obiecte: 1/0 cu cheia marcată „?” în schemă.
+// Câmpurile World vin ca obiect {cheie: valoare} și doar când se schimbă (clientul le păstrează pe celelalte).
 // ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 import type { Enemy, GameEvent, Hazard, Hero, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec } from '../sim/types';
 import type { Player, World } from '../sim/world';
@@ -281,10 +283,14 @@ export class WorldView implements WorldLike {
   enemyById(id: number) { return this.objs.e.get(id) as Enemy | undefined; }
   player(id: string) { return this.objs.p.get(id) as ViewPlayer | undefined; }
 
+  /** Primește scheme (mesajul „sc”). */
+  addSchemas(sc: Record<string, unknown>) {
+    for (const [id, keys] of Object.entries(sc ?? {})) if (Array.isArray(keys)) this.sc.set(Number(id), keys.map(String));
+  }
+
   /** Primește un snapshot de pe fir. Returnează false dacă a fost ignorat. */
   push(s: WireSnapshot): boolean {
-    const sc = s.sc as Record<string, string[]> | undefined;
-    if (sc) for (const [id, keys] of Object.entries(sc)) if (Array.isArray(keys)) this.sc.set(Number(id), keys.map(String));
+    if (s.sc) this.addSchemas(s.sc as Record<string, unknown>);
     const k = s.k, g = s.g;
     if (g !== this.gen) {
       if (g < this.gen && this.buf.length) return false; // snapshot întârziat din generația veche

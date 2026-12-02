@@ -16,6 +16,7 @@
 //   welcome { t:'welcome', pid, code, slot, solo }
 //   error   { t:'error', code:'full'|'notfound'|'bad'|'closed', msg }               msg e în română, lizibil
 //   s       snapshot compact (vezi snapshot.ts), conține și evenimentele World ale tick-urilor dintre snapshot-uri
+//   sc      { t:'sc', sc:{id:[chei]} }                                              scheme pentru decodarea snapshot-urilor (trimise înainte)
 //   pong    { t:'pong', ts }
 //
 // Serverul e autoritar: clientul trimite doar intenții (direcție, țintă, apăsări); daunele, viața, cooldown-urile
@@ -63,6 +64,8 @@ export type S2C =
   | { t: 'welcome'; pid: string; code: string; slot: number; solo: boolean }
   | { t: 'error'; code: ErrorCode; msg: string }
   | { t: 'pong'; ts: number }
+  /** Scheme (liste de chei) pentru decodarea snapshot-urilor — vezi snapshot.ts. */
+  | { t: 'sc'; sc: Record<number, string[]> }
   | WireSnapshot;
 
 /** Snapshot-ul de pe fir (detalii în snapshot.ts). */

@@ -96,6 +96,7 @@ export class RoomHost {
   private emitOk = true;
   private hostState: Obj = {};
   private mailN = 0;
+  private mailHoldUntil = 0;
   private unsub: (() => void)[] = [];
 
   constructor(private server: GameServer, private api: RoomApiLike, public code: string) {}
@@ -116,7 +117,19 @@ export class RoomHost {
     if (!r) return;
     if (msg.t === 's') {
       if (this.emitOk) r.emit('s', msg).catch(e => this.emitFailed(e, peer, msg));
-      else { this.hostState = { ...this.hostState, s: msg }; if (jsonBytes({ cdf: this.hostState }) < 4000) this.pushPresence(); }
+      else {
+        // Varianta presence (max 4 KiB în total): mesajele directe au prioritate ~300 ms, apoi expiră după 1 s.
+        const now = Date.now();
+        if (now < this.mailHoldUntil) return;
+        const mail: Obj = {};
+        for (const [p, list] of Object.entries((this.hostState.mail as Obj) ?? {})) {
+          const fresh = (list as Obj[]).filter(d => now - (d.at as number) < 1000);
+          if (fresh.length) mail[p] = fresh;
+        }
+        this.hostState = { ...this.hostState, s: msg, mail };
+        if (jsonBytes({ cdf: this.hostState }) > 4000) this.hostState = { ...this.hostState, mail: {} };
+        if (jsonBytes({ cdf: this.hostState }) <= 4000) this.pushPresence();
+      }
     } else {
       const data = { to: peer, n: ++this.mailN, m: msg };
       if (this.emitOk) r.emit('m', data).catch(e => this.emitFailed(e, peer, msg));
@@ -125,8 +138,14 @@ export class RoomHost {
   }
 
   private mail(peer: string, data: Obj) {
-    const mail = { ...((this.hostState.mail as Obj) ?? {}), [peer]: data };
+    // Ultimele 6 mesaje per oaspete (n crescător); oaspetele le procesează pe cele noi, în ordine.
+    const prev = (((this.hostState.mail as Obj) ?? {})[peer] as Obj[] | undefined) ?? [];
+    const mail = { ...((this.hostState.mail as Obj) ?? {}), [peer]: [...prev, { ...data, at: Date.now() }].slice(-6) };
     this.hostState = { ...this.hostState, mail };
+    delete this.hostState.s;
+    const list = (this.hostState.mail as Obj)[peer] as Obj[];
+    while (list.length > 1 && jsonBytes({ cdf: this.hostState }) > 4000) list.shift();
+    this.mailHoldUntil = Date.now() + 300;
     this.pushPresence();
   }
 
@@ -242,8 +261,8 @@ export async function roomGuestTransport(api: RoomApiLike, code: string, kind: '
       // Variantă fără emit: snapshot-ul și mesajele vin în presence-ul gazdei.
       const hc = host.presence.cdf as Obj;
       if (hc.s) deliverSnap(hc.s as WireSnapshot);
-      const mail = (hc.mail as Obj | undefined)?.[myPeer() ?? ''] as Obj | undefined;
-      if (mail && typeof mail.n === 'number' && mail.n > lastMailN) { lastMailN = mail.n; t.onMessage(mail.m as S2C); }
+      const mail = (hc.mail as Obj | undefined)?.[myPeer() ?? ''] as Obj[] | undefined;
+      if (Array.isArray(mail)) for (const d of mail) if (d && typeof d.n === 'number' && d.n > lastMailN) { lastMailN = d.n; t.onMessage(d.m as S2C); }
     } else if (hostPeer && c.left.some(p => p.peer === hostPeer)) {
       hostPeer = null;
       t.onClose('host-left');

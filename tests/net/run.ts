@@ -156,7 +156,7 @@ function run(server: GameServer, clients: Session[], n: number, drive?: (i: numb
   const view = new WorldView(0.15);
   const lossy: ServerConn = {
     snapEvery: 3, reliable: false, maxBytes: 3900,
-    send: msg => { if (msg.t === 's') { sizes.push(jsonBytes(msg)); lastSnap = msg; view.push(msg); } else if (msg.t === 'welcome') view.pid = msg.pid; },
+    send: msg => { if (msg.t === 's') { sizes.push(jsonBytes(msg)); lastSnap = msg; view.push(msg); } else if (msg.t === 'sc') view.addSchemas(msg.sc); else if (msg.t === 'welcome') view.pid = msg.pid; },
   };
   const A = await Session.open({ mode: 'create', name: 'A', charId: 'za', server });
   const h = server.connect(lossy);

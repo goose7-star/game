@@ -155,6 +155,9 @@ export class Session {
       case 'pong':
         this.rtt = Math.max(0, this.clock - msg.ts);
         break;
+      case 'sc':
+        this.view.addSchemas(msg.sc);
+        break;
       case 's':
         this.view.push(msg as WireSnapshot);
         break;
