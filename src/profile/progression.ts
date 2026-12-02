@@ -1,3 +1,4 @@
+import { EFFECT_NAMES } from '../sim/content/catalog';
 // Regulile progresului persistent (Atlas): XP, niveluri, loot personal, echipament, reborn.
 // Funcții pure, fără stocare și fără rețea: serverul de partidă le apelează, stocarea (Nexus) doar salvează rezultatul.
 // Orice acordare e IDEMPOTENTĂ: o recompensă sau un reborn cu același id nu se aplică de două ori
@@ -232,7 +233,7 @@ export function loadoutOf(p: Profile): PlayerLoadout {
 
 // ───────────────────────────── Reborn ─────────────────────────────
 
-export const RUNE_NAMES: Record<RuneId, string> = { chain_bolt: 'Fulger în lanț', explosive_seal: 'Jar exploziv' };
+export const RUNE_NAMES: Record<RuneId, string> = EFFECT_NAMES;
 
 export interface RebornCheck {
   ok: boolean;

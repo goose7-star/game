@@ -10,7 +10,7 @@ export type RoomShape =
   /** Dreptunghi în coordonate de lume: x ∈ [-hw, hw], y ∈ [-hh, hh]. */
   | { type: 'rect'; hw: number; hh: number };
 
-export type ObstacleKind = 'bell' | 'pillar' | 'furnace' | 'altar';
+export type ObstacleKind = 'bell' | 'pillar' | 'furnace' | 'altar' | 'building' | 'stall' | 'conductor';
 export interface Obstacle { pos: Vec; r: number; kind: ObstacleKind }
 
 export interface RoomGeom {

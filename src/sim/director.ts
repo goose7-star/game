@@ -1,3 +1,4 @@
+import { EFFECT_NAMES } from './content/catalog';
 // Directorul expediției (Nyx): rulează orice DungeonDef (vezi dungeon/foundry.ts) cameră cu cameră.
 // Fiecare cameră: geometrie → obiectiv → poartă (toți eroii vii și conectați în zonă) → camera următoare.
 // Camera finală are bossul; victoria = bossul învins. Starea pentru UI/bot: w.director.dungeon (vezi DungeonView).
@@ -26,7 +27,7 @@ export const DIR = {
   altarTouch: 30,
 } as const;
 
-export const RUNE_NAMES: Record<RuneId, string> = { chain_bolt: 'Fulger în lanț', explosive_seal: 'Jar exploziv' };
+export const RUNE_NAMES: Record<RuneId, string> = EFFECT_NAMES;
 const ALL_RUNES: RuneId[] = ['chain_bolt', 'explosive_seal'];
 
 interface QItem { t: number; kind: 'grunt' | 'riveter'; pos: Vec; wave: number }

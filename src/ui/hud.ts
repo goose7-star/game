@@ -1,3 +1,4 @@
+import { EFFECTS } from '../sim/content/catalog';
 // Interfață DOM peste canvas (în română): ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
 // #ui are pointer-events: none; doar butoanele/cărțile/ecranele modale captează mouse-ul, deci jocul rămâne jucabil.
 import { CFG } from '../sim/config';
@@ -28,7 +29,13 @@ export interface HudCallbacks {
   onProposeSeries?: (n: number) => void;
 }
 
-const RUNES: Record<RuneId, { name: string; effect: string; icon: string; cls: string }> = {
+/** Informații de afișare pentru orice efect (cu fallback la catalogul unic). */
+function runeInfo(id: RuneId) {
+  const e = EFFECTS[id];
+  return RUNES[id] ?? { name: e?.name ?? id, cls: '', effect: e?.desc ?? '', icon: '' };
+}
+
+const RUNES: Partial<Record<RuneId, { name: string; effect: string; icon: string; cls: string }>> = {
   chain_bolt: {
     name: 'Fulger în lanț', cls: 'hook',
     effect: 'Fulgerul (Q) sare de la ținta lovită la un alt inamic apropiat și îl rănește și pe acesta.',
@@ -339,7 +346,7 @@ export class Hud {
     this.el['sk-e'].title = `Sigiliu de jar — durează ${(CFG.skills.seal.duration * sm).toFixed(1)} s${sm !== 1 ? ' (din echipament)' : ''}`;
     slot('q', h.boltCd, h.boltCdMax, 'chain_bolt');
     slot('e', h.sealCd, h.sealCdMax, 'explosive_seal');
-    this.set('runes', lp.runes.length ? lp.runes.map(r => `<span class="rchip ${RUNES[r].cls}" title="${RUNES[r].effect}">${RUNES[r].name}</span>`).join('') : '<span class="small">fără rune</span>');
+    this.set('runes', lp.runes.length ? lp.runes.map(r => { const m = runeInfo(r); return `<span class="rchip ${m.cls}" title="${m.effect}">${m.name}</span>`; }).join('') : '<span class="small">fără rune</span>');
 
     // Cameră, poartă, mod.
     const dg = w.dungeon;
@@ -398,7 +405,7 @@ export class Hud {
 
   private showRune() {
     const card = (id: RuneId, n: number) => {
-      const m = RUNES[id];
+      const m = runeInfo(id);
       return `<button class="card ${m.cls}" id="r${n}"><span class="key">${n}</span>${m.icon}<h3>${m.name}</h3><div class="ef">${m.effect}</div></button>`;
     };
     this.screen.style.display = 'flex';

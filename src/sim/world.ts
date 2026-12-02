@@ -2,11 +2,12 @@
 import { CFG } from './config';
 import { makeRng, v, copy, len, dist, norm, sub, scale, add } from './math';
 import type {
-  ControlMode, DamageSource, Enemy, PlayerLoadout, RuneId, EnemyKind, GameEvent, Hazard, Hero, InputState, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec,
+  ControlMode, DamageSource, EffectId, Enemy, GearEffectId, SkillId, SkillSlot, PlayerLoadout, RuneId, EnemyKind, GameEvent, Hazard, Hero, InputState, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec,
 } from './types';
 import { NO_GEAR, DEFAULT_BOT_PREFS, type BotPrefs } from './types';
 import { botInput } from './bot';
 import { updateHero } from './hero';
+import { enterHub, hubInput, interact, updateHub } from './hub';
 import { bellArenaGeom, confineGeom, inObstacle, insideGeom, type RoomGeom } from './geom';
 import { updateSpear } from './spear';
 import { updateSkills, updateSkillEffects } from './skills';
@@ -41,6 +42,16 @@ export interface Player {
   /** Ce face automatizarea acum, pentru HUD („Evită unda”, „Așteaptă colegul”). */
   botStatus: string;
   botPrefs: BotPrefs;
+  /** Magiile de pe Q și E. */
+  skills: Record<SkillSlot, SkillId>;
+  /** Magiile descoperite (Nova după Turnător, Furtuna în Criptă). */
+  unlockedSkills: SkillId[];
+  /** Evoluția activă aleasă în atelier pentru fiecare magie. */
+  evolutions: Partial<Record<SkillId, EffectId>>;
+  /** Contoare specifice buildului, afișate la final („Ai aprins sulița de 7 ori”). */
+  build: Record<string, number>;
+  /** Măiestria câștigată în expediția curentă per magie (serverul o adaugă în profil la final). */
+  masteryGain: Partial<Record<SkillId, number>>;
 }
 
 export function emptyInput(): InputState {
@@ -109,6 +120,10 @@ export class World {
       runes: [...(loadout?.permanentRunes ?? [])], choosingRune: false, altarBonus: 1,
       loadout: loadout ?? { permanentRunes: [], gear: { ...NO_GEAR }, level: 1 },
       mode: 'manual', botStatus: '', botPrefs: { ...DEFAULT_BOT_PREFS },
+      skills: { ...(loadout?.skills ?? { q: 'bolt', e: 'seal' }) },
+      unlockedSkills: [...new Set<SkillId>(['bolt', 'seal', ...(loadout?.unlockedSkills ?? [])])],
+      evolutions: { ...(loadout?.evolutions ?? {}) },
+      build: {}, masteryGain: {},
     };
     p.hero.maxHp += p.loadout.gear.maxHpBonus;
     p.hero.hp = p.hero.maxHp;
@@ -150,6 +165,77 @@ export class World {
 
   id() { return this.nextId++; }
 
+  /**
+   * Efectul e activ pentru jucător? Surse: evoluția din atelier, runa de la altar / permanentă (p.runes),
+   * efectele echipamentului. Fiecare efect are o singură definiție și se aplică o singură dată.
+   */
+  hasEffect(p: Player, id: EffectId | GearEffectId): boolean {
+    if ((p.loadout.gear.effects ?? []).includes(id as GearEffectId)) return true;
+    if (p.runes.includes(id as EffectId)) return true;
+    return Object.values(p.evolutions).includes(id as EffectId);
+  }
+
+  /** Lista efectelor active (fără dubluri), cu sursa fiecăruia — pentru HUD și atelier. */
+  activeEffects(p: Player): { id: EffectId | GearEffectId; sources: ('atelier' | 'altar' | 'reborn' | 'echipament')[] }[] {
+    const m = new Map<EffectId | GearEffectId, Set<'atelier' | 'altar' | 'reborn' | 'echipament'>>();
+    const add = (id: EffectId | GearEffectId, src: 'atelier' | 'altar' | 'reborn' | 'echipament') => {
+      if (!m.has(id)) m.set(id, new Set()); m.get(id)!.add(src);
+    };
+    for (const e of Object.values(p.evolutions)) if (e) add(e, 'atelier');
+    for (const r of p.runes) add(r, p.loadout.permanentRunes.includes(r) ? 'reborn' : 'altar');
+    for (const g of p.loadout.gear.effects ?? []) add(g, 'echipament');
+    return [...m].map(([id, s]) => ({ id, sources: [...s] }));
+  }
+
+  /**
+   * Măiestrie pentru magiile ECHIPATE ale jucătorilor vii (întâlnire sau obiectiv finalizat cu magia pe Q/E).
+   * Curtea de antrenament din piață nu dă măiestrie.
+   */
+  awardMastery(amount: number, pid?: string) {
+    if (this.phase === 'hub') return;
+    for (const p of this.players) {
+      if (pid && p.id !== pid) continue;
+      if (!p.connected) continue;
+      for (const sk of new Set([p.skills.q, p.skills.e])) p.masteryGain[sk] = (p.masteryGain[sk] ?? 0) + amount;
+    }
+  }
+
+  /** Aplică imediat un loadout nou (echipament schimbat în timpul expediției sau în piață). */
+  applyLoadout(pid: string, lo: PlayerLoadout) {
+    const p = this.player(pid);
+    if (!p) return;
+    const frac = p.hero.maxHp > 0 ? p.hero.hp / p.hero.maxHp : 1;
+    p.loadout = lo;
+    p.hero.maxHp = CFG.hero.maxHp + (lo.gear.maxHpBonus ?? 0);
+    p.hero.hp = Math.max(1, Math.round(p.hero.maxHp * frac));
+    if (lo.skills) p.skills = { ...lo.skills };
+    if (lo.unlockedSkills) p.unlockedSkills = [...new Set<SkillId>([...p.unlockedSkills, ...lo.unlockedSkills])];
+    if (lo.evolutions) p.evolutions = { ...lo.evolutions };
+    for (const r of lo.permanentRunes) if (!p.runes.includes(r)) p.runes.push(r);
+  }
+
+  /** Incrementează un contor de build pentru jucătorul curent (sau cel dat). */
+  countBuild(key: string, n = 1, p: Player = this.cur) { p.build[key] = (p.build[key] ?? 0) + n; }
+
+  /** Echipează o magie descoperită pe Q sau E (în refugiu, la atelier sau în camera de descoperire). */
+  equipSkill(pid: string, slot: SkillSlot, skill: SkillId): boolean {
+    const p = this.player(pid);
+    if (!p || !p.unlockedSkills.includes(skill) || (slot !== 'q' && slot !== 'e')) return false;
+    const other: SkillSlot = slot === 'q' ? 'e' : 'q';
+    if (p.skills[other] === skill) p.skills[other] = p.skills[slot]; // schimbă locurile
+    p.skills[slot] = skill;
+    this.emit({ type: 'skillEquipped', pid, slot, skill });
+    return true;
+  }
+
+  /** Descoperă o magie în timpul expediției (Furtuna în Criptă) — disponibilă imediat. */
+  unlockSkill(pid: string, skill: SkillId) {
+    const p = this.player(pid);
+    if (!p || p.unlockedSkills.includes(skill)) return;
+    p.unlockedSkills.push(skill);
+    this.emit({ type: 'skillUnlocked', pid, skill });
+  }
+
   emit(e: GameEvent) {
     if (e.pid === undefined && this.cur) e.pid = this.cur.id;
     this.events.push(e);
@@ -187,6 +273,12 @@ export class World {
 
   /** Alegerea runei la altar — doar pentru jucătorul dat. */
   chooseRune(pid: string, rune: RuneId) { return chooseRune(this, pid, rune); }
+
+  /** Intră în piața refugiului (după expediție sau la începutul sesiunii). */
+  enterHub() { enterHub(this); }
+
+  /** Interacțiune prin clic cu un loc din piață (serverul verifică distanța). */
+  interact(pid: string, npc: string) { return interact(this, pid, npc); }
 
   /** Doar pentru testare: sare direct la o fază a partidei. */
   debugSkipTo(phase: string) { debugSkipTo(this, phase); }
@@ -233,6 +325,7 @@ export class World {
       let inp = p.mode === 'manual' || !p.connected ? p.lastInput : botInput(this, p, p.lastInput, dt);
       if (p.mode === 'manual') p.botStatus = '';
       if (p.choosingMod) inp = { ...emptyInput(), aim: inp.aim };
+      if (this.phase === 'hub') inp = hubInput(this, p, inp);
       updateHero(this, inp, dt);
       updateSpear(this, inp, dt);
       updateSkills(this, inp, dt);
@@ -247,7 +340,7 @@ export class World {
     this.cur = this.players[0];
     updatePickups(this, dt);
     resolveCollisions(this);
-    updateDirector(this, dt);
+    if (this.phase === 'hub') updateHub(this, dt); else updateDirector(this, dt);
 
     this.enemies = this.enemies.filter(e => e.alive);
     if (this.players.every(p => !p.hero.alive) && this.phase !== 'defeat') {
@@ -374,6 +467,12 @@ export function damageEnemy(w: World, e: Enemy, amount: number, source: DamageSo
     e.alive = false;
     e.hp = 0;
     if (e.kind !== 'dummy') { w.stats.kills++; w.cur.stats.kills++; }
+    // Măiestrie: fiecare inamic învins cu magiile echipate (elita / bossul valorează mai mult).
+    if (e.kind !== 'dummy' && w.phase !== 'hub') {
+      for (const sk of new Set([w.cur.skills.q, w.cur.skills.e])) {
+        w.cur.masteryGain[sk] = (w.cur.masteryGain[sk] ?? 0) + (e.kind === 'boss' ? 25 : e.ai.elite ? 6 : 1);
+      }
+    }
     w.emit({ type: 'kill', pos: copy(e.pos), kind: e.kind, enemyId: e.id });
     for (const pl of w.players) if (pl.spear.hookedId === e.id) { pl.spear.hookedId = null; pl.hero.speedMul = 1; }
     // Recompensă mică: globuri de viață din Zgură, uneori.
@@ -388,6 +487,9 @@ export function damageEnemy(w: World, e: Enemy, amount: number, source: DamageSo
 export function damageHero(w: World, amount: number, source: DamageSource, from: Vec): boolean {
   const h = w.hero;
   if (!h.alive || h.invuln > 0) return false;
+  // Armura (echipament) reduce daunele primite.
+  const armor = Math.min(0.6, Math.max(0, w.cur.loadout?.gear.armor ?? 0));
+  amount = Math.max(1, Math.round(amount * (1 - armor)));
   h.hp -= amount;
   h.invuln = CFG.hero.hurtInvuln;
   h.hurtFlash = 0.25;

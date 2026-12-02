@@ -24,8 +24,41 @@ export interface InputState {
 
 export type ModId = 'none' | 'split_hook' | 'ember_chain';
 
-/** Runele magice: „Fulger în lanț” (sare la un inamic apropiat) și „Jar exploziv” (sigiliul explodează la expirare). */
-export type RuneId = 'chain_bolt' | 'explosive_seal';
+/** Cele patru magii din Cartea de skilluri. Q și E pot ține oricare două (inclusiv bolt + storm). */
+export type SkillId = 'bolt' | 'seal' | 'nova' | 'storm';
+export type SkillSlot = 'q' | 'e';
+
+/**
+ * Efectele magice (evoluții). O SINGURĂ definiție per efect, indiferent de sursă:
+ * evoluția aleasă în atelier, runa temporară de la altar sau runa permanentă păstrată prin reborn.
+ * Același efect din două surse se aplică o singură dată (vezi hasEffect în world.ts).
+ */
+export type EffectId =
+  | 'chain_bolt' | 'overcharge'          // Fulger: în lanț / Suprasarcină
+  | 'explosive_seal' | 'living_hearth'   // Sigiliu: Jar exploziv / Vatră vie
+  | 'frozen_core' | 'polar_wave'         // Nova: Miez înghețat / Undă polară
+  | 'storm_eye' | 'storm_front';         // Furtuna: Ochiul furtunii / Front de furtună
+/** Compatibilitate: runele vechi sunt efecte. */
+export type RuneId = EffectId;
+
+/** Evoluțiile fiecărei magii (în ordinea din carte). */
+export const SKILL_EFFECTS: Record<SkillId, [EffectId, EffectId]> = {
+  bolt: ['chain_bolt', 'overcharge'],
+  seal: ['explosive_seal', 'living_hearth'],
+  nova: ['frozen_core', 'polar_wave'],
+  storm: ['storm_eye', 'storm_front'],
+};
+
+/** Efecte de echipament care leagă arma de magie (o singură definiție, implementată în sim de Riven). */
+export type GearEffectId =
+  /** Inelul de jar: sulița rechemată prin Sigiliul activ se aprinde și arde țintele de pe restul returului. */
+  | 'ember_return'
+  /** Inelul de conductor: un retur care lovește 2 inamici diferiți pregătește un salt suplimentar pentru următorul Fulger. */
+  | 'charged_return'
+  /** Talismanul legăturii: primul inamic ușor tras într-un Sigiliu activ declanșează un puls de încetinire. */
+  | 'binding_pull'
+  /** Vârf de paratrăsnet (armă): sulița înfiptă contează ca conductor pe o rază mai mare în Furtună. */
+  | 'lightning_tip';
 
 /** Bonusurile active ale echipamentului (calculate de profil din obiectele echipate cu cerința de nivel îndeplinită). */
 export interface GearStats {
@@ -33,13 +66,35 @@ export interface GearStats {
   sealDurationMul: number;
   /** Multiplicator al timpului de reîncărcare al Fulgerului (1 = normal; 0.7 = cu 30% mai scurt). */
   boltCdMul: number;
-  /** Multiplicator al daunelor suliței. */
+  /** Multiplicator al daunelor suliței (aruncare + retur). */
   spearDamageMul: number;
   /** Viață maximă în plus. */
   maxHpBonus: number;
+  /** Multiplicator al loviturii scurte. */
+  meleeDamageMul: number;
+  /** Multiplicator suplimentar doar pentru retur. */
+  returnDamageMul: number;
+  /** Multiplicator al daunelor magice (toate magiile). */
+  spellDamageMul: number;
+  /** Multiplicator al reîncărcării tuturor magiilor. */
+  spellCdMul: number;
+  /** Reducerea daunelor primite (0..0.6). */
+  armor: number;
+  /** Reducerea duratei efectelor de control asupra eroului (0..0.8). */
+  ccResist: number;
+  /** Multiplicator al vitezei de deplasare. */
+  moveSpeedMul: number;
+  /** Multiplicator al reîncărcării eschivei. */
+  dashCdMul: number;
+  /** Efectele speciale ale pieselor echipate. */
+  effects: GearEffectId[];
 }
 
-export const NO_GEAR: GearStats = { sealDurationMul: 1, boltCdMul: 1, spearDamageMul: 1, maxHpBonus: 0 };
+export const NO_GEAR: GearStats = {
+  sealDurationMul: 1, boltCdMul: 1, spearDamageMul: 1, maxHpBonus: 0,
+  meleeDamageMul: 1, returnDamageMul: 1, spellDamageMul: 1, spellCdMul: 1,
+  armor: 0, ccResist: 0, moveSpeedMul: 1, dashCdMul: 1, effects: [],
+};
 
 /** Ce aduce un jucător în partidă din profilul persistent (decis de server la intrare). */
 export interface PlayerLoadout {
@@ -47,6 +102,12 @@ export interface PlayerLoadout {
   permanentRunes: RuneId[];
   gear: GearStats;
   level: number;
+  /** Magiile de pe Q și E (implicit Fulger / Sigiliu). */
+  skills?: Record<SkillSlot, SkillId>;
+  /** Magiile descoperite. */
+  unlockedSkills?: SkillId[];
+  /** Evoluția activă aleasă în atelier pentru fiecare magie (doar cele deblocate prin măiestrie). */
+  evolutions?: Partial<Record<SkillId, EffectId>>;
 }
 
 export type ControlMode = 'manual' | 'auto_combat' | 'auto_dungeon';
@@ -61,14 +122,20 @@ export interface BotPrefs {
   rune: RuneId;
   /** Modificarea suliței aleasă automat la relicvă. */
   mod: 'split_hook' | 'ember_chain';
+  /** Nova: rezervată pentru când eroul e înconjurat. */
+  novaReserve?: boolean;
+  /** Furtuna: „Prioritizează grupurile” sau „Păstrează pentru elite”. */
+  storm?: 'groups' | 'elites';
 }
 
-export const DEFAULT_BOT_PREFS: BotPrefs = { target: 'nearest', spell: 'both', rune: 'chain_bolt', mod: 'split_hook' };
+export const DEFAULT_BOT_PREFS: BotPrefs = { target: 'nearest', spell: 'both', rune: 'chain_bolt', mod: 'split_hook', novaReserve: true, storm: 'groups' };
 
 export type Phase =
   | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat'
   /** Expediția în curs (camerele 1–3); camera Clopotului folosește 'bossIntro' / 'boss'. Starea camerei e în w.director.dungeon. */
-  | 'expedition';
+  | 'expedition'
+  /** Piața refugiului (locație jucabilă, fără luptă reală). */
+  | 'hub';
 
 export interface Hero {
   pos: Vec;
@@ -242,6 +309,10 @@ export type GameEvent = ({ pid?: string }) & (
   | { type: 'ignite'; pos: Vec; enemyId: number }
   | { type: 'playerJoined'; pos: Vec }
   | { type: 'modeChanged'; mode: ControlMode; takeover: boolean }
+  | { type: 'skillEquipped'; slot: SkillSlot; skill: SkillId }
+  | { type: 'skillUnlocked'; skill: SkillId }
+  /** Interacțiune cu un loc din piață (clic sau E lângă NPC) — clientul deschide fereastra. */
+  | { type: 'interact'; npc: string }
   // ── Expediție (Nyx) ──
   /** Obiectivul camerei îndeplinit: poarta se deschide. */
   | { type: 'gateOpen'; roomId: string; pos: Vec }

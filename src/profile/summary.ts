@@ -42,6 +42,7 @@ export function sanitizeSummary(raw: unknown): ProfileSummary | null {
   return {
     runes,
     gear: {
+      ...NO_GEAR,
       sealDurationMul: num(g.sealDurationMul, NO_GEAR.sealDurationMul, 1, 3),
       boltCdMul: num(g.boltCdMul, NO_GEAR.boltCdMul, 0.3, 1),
       spearDamageMul: num(g.spearDamageMul, NO_GEAR.spearDamageMul, 1, 2.5),
