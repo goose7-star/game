@@ -5,7 +5,7 @@ import Phaser from 'phaser';
 import { toScreen } from '../iso';
 import { InputController } from '../input';
 import type { World } from '../sim/world';
-import type { GameEvent, ModId } from '../sim/types';
+import type { ControlMode, GameEvent, ModId, RuneId } from '../sim/types';
 import { Renderer } from './renderer';
 import { Sfx } from '../audio/sfx';
 import { Hud } from '../ui/hud';
@@ -46,6 +46,8 @@ export class GameScene extends Phaser.Scene {
       onRestart: () => this.requestRestart(),
       onChooseMod: (m: ModId) => { this.sfx.unlock(); this.session?.chooseMod(m); },
       onToggleMute: () => { this.sfx.unlock(); return this.sfx.toggleMute(); },
+      onChooseRune: (r: RuneId) => { this.sfx.unlock(); this.session?.act('chooseRune', r); },
+      onSetMode: (m: ControlMode) => { this.session?.act('setMode', m); },
     });
     this.lobby = new Lobby({
       onChoose: (c, name) => this.choose(c, name),

@@ -229,7 +229,8 @@ export class World {
     for (const p of this.players) {
       this.cur = p;
       p.stats.time = this.time;
-      let inp = p.mode === 'manual' ? p.lastInput : botInput(this, p, p.lastInput, dt);
+      // La deconectare automatizarea se suspendă: eroul stă pe loc până revine jucătorul.
+      let inp = p.mode === 'manual' || !p.connected ? p.lastInput : botInput(this, p, p.lastInput, dt);
       if (p.mode === 'manual') p.botStatus = '';
       if (p.choosingMod) inp = { ...emptyInput(), aim: inp.aim };
       updateHero(this, inp, dt);
