@@ -553,5 +553,6 @@ export default async function (t: any) {
     check('Echilibru (bot perfect, solo): expediție ≥ 3 min, boss ≥ 60 s, faza 2 atinsă', r.phase === 'victory' && r.total >= 180 && r.dur.bell >= 60 && r.p2 > 0,
       `total=${r.total.toFixed(0)}s boss=${r.dur.bell.toFixed(0)}s faza2@${r.p2.toFixed(0)}s`);
   }
+  await (await import('./extra_nyx2')).default(t); // etapa 2: expediții, Cripta, ramificație, Veteran
   void clearEnemies;
 }

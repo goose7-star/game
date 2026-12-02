@@ -12,7 +12,8 @@ import { Hud } from '../ui/hud';
 import { Session, detectNet, type NetChoice } from '../net/session';
 import type { WorldView } from '../net/snapshot';
 import { Lobby, SessionBadge, getCharId, rememberMatch, type LobbyChoice } from '../ui/lobby';
-import { Refuge } from '../ui/refuge';
+import { Windows } from '../ui/windows';
+import { ProfileWindowsAdapter } from '../profile/windowsAdapter';
 import { applyUrlFlags, createProfileService, type ProfileSink } from '../profile/clients';
 import { wsTransport } from '../net/transport';
 import { HUB } from '../sim/hub';
@@ -35,7 +36,8 @@ export class GameScene extends Phaser.Scene {
   /** Profilul jucătorului (server Node / db claude.ai / localStorage), încărcat imediat ce se știe rețeaua. */
   profileService: ProfileSink | null = null;
   profileReady: Promise<ProfileSink> | null = null;
-  refuge: Refuge | null = null;
+  windows: Windows | null = null;
+  adapter: ProfileWindowsAdapter | null = null;
   private refugeFromLobby = false;
   /** Interfața (ferestrele pieței) se abonează aici: cheamă cb(npc) când jucătorul local interacționează cu un loc din piață. */
   private interactCbs = new Set<(npc: string) => void>();
@@ -43,7 +45,7 @@ export class GameScene extends Phaser.Scene {
   /** Pornește o expediție (poarta / ecranul de pradă). */
   startExpedition(dungeonId: string, difficulty: string, seriesN = 1) { this.session?.startExpedition(dungeonId, difficulty, seriesN); }
   /** „Întoarce-te în piață” după victorie / înfrângere. */
-  returnToHub() { this.sfx.unlock(); this.refuge?.close(); this.session?.enterHub(); }
+  returnToHub() { this.sfx.unlock(); this.windows?.close(); this.session?.enterHub(); }
 
   constructor() { super('game'); }
 
@@ -66,6 +68,7 @@ export class GameScene extends Phaser.Scene {
       onSetMode: (m: ControlMode) => { this.session?.act('setMode', m); },
       onOpenRefuge: () => this.openRefuge(),
       onNextExpedition: () => this.requestRestart(),
+      onReturnToHub: () => this.returnToHub(),
       onStopSeries: () => this.session?.stopSeries(),
       onAcceptSeries: () => this.session?.acceptSeries(),
       onProposeSeries: (n: number) => this.session?.proposeSeries(n),
@@ -92,10 +95,26 @@ export class GameScene extends Phaser.Scene {
       this.lobby.setStorage(svc.storageLabel);
       this.hud.setProfileService(svc);
       svc.onReward(r => this.hud.showReward(r));
-      this.refuge = new Refuge(svc, {
-        onClose: () => { if (this.refugeFromLobby) { this.refugeFromLobby = false; if (!this.started) this.lobby.show(); } },
-        onProposeSeries: (k: number) => this.session?.proposeSeries(k),
+      this.adapter = new ProfileWindowsAdapter(svc);
+      this.adapter.altarRune = () => {
+        const me = this.session?.view.player(this.session.pid);
+        return me?.runes.find(r => !me.loadout.permanentRunes.includes(r)) ?? null;
+      };
+      this.hud.setBackend(this.adapter);
+      this.windows = new Windows(this.adapter, {
+        onClose: () => { if (this.refugeFromLobby) { this.refugeFromLobby = false; if (!this.started) this.lobby.show(); } this.game.canvas.focus(); },
+        // Curtea de antrenament: fereastra se închide și jucătorul merge la ținte (în piață).
+        onTryYard: () => { this.game.canvas.focus(); },
+        onStartExpedition: req => {
+          this.sfx.unlock();
+          // Serie > 1 = Auto: botul joacă expedițiile consecutive (restart direct în același dungeon).
+          if (req.count > 1) this.session?.act('setMode', 'auto_dungeon');
+          void svc.startExpedition(req.dungeon, req.difficulty, req.count);
+        },
+        // Ecranul personajului e disponibil și în expediție: prima piesă se poate echipa imediat.
+        canOpenCharacter: () => this.started,
       });
+      this.onInteract(npc => this.windows?.openForNpc(npc));
       return svc;
     });
     // Fundalul ecranului de titlu: o partidă solo locală, fără input.
@@ -128,12 +147,12 @@ export class GameScene extends Phaser.Scene {
     this.lobby.show();
   }
 
-  /** Refugiul: din lobby (înainte de partidă) sau de pe ecranele de final. */
+  /** Ecranul personajului (din lobby sau de pe ecranele de final); echipamentul, magiile și rebornul sunt în ferestrele pieței. */
   private openRefuge() {
-    if (!this.refuge) return;
+    if (!this.windows) return;
     this.sfx.unlock();
     if (!this.started && this.lobby.visible) { this.refugeFromLobby = true; this.lobby.hide(); }
-    this.refuge.open();
+    this.windows.open('character');
   }
 
   private async choose(c: LobbyChoice, name: string) {
@@ -163,7 +182,7 @@ export class GameScene extends Phaser.Scene {
 
   private requestRestart() {
     this.sfx.unlock();
-    this.refuge?.close();
+    this.windows?.close();
     this.session?.restart();
   }
 
@@ -192,7 +211,7 @@ export class GameScene extends Phaser.Scene {
       this.renderer2.reset(w as unknown as World);
       const hs0 = toScreen(w.hero.pos.x, w.hero.pos.y);
       if (first) this.camPos = { ...hs0 };
-      if (!first && this.started) { this.refuge?.close(); this.sfx.play('start'); this.hud.showPlaying(); this.input2.reset(); }
+      if (!first && this.started) { this.windows?.close(); this.sfx.play('start'); this.hud.showPlaying(); this.input2.reset(); }
     }
     if (this.started && s.status !== this.lastStatus) {
       this.lastStatus = s.status;
@@ -228,12 +247,12 @@ export class GameScene extends Phaser.Scene {
     };
 
     if (this.started) this.hud.setSeries(s.series, s.pid);
-    if (this.started && !w.choosingMod && !w.over && !this.refuge?.isOpen) {
+    if (this.started && !w.choosingMod && !w.over && !this.windows?.isOpen) {
       const inp = this.input2.sample(screenToIso, hero.aim);
       // Piața: clic pe un NPC deschide fereastra (act interact, validat de server) în loc să lovească.
       if (w.phase === 'hub' && inp.meleePressed) {
-        const npc = HUB.npcs.find(n => Math.hypot(inp.aim.x - n.pos.x, inp.aim.y - n.pos.y) < 85);
-        if (npc) { s.interact(npc.id); inp.meleePressed = false; }
+        const npc = this.renderer2.pickNpc(inp.aim) ?? HUB.npcs.find(n => Math.hypot(inp.aim.x - n.pos.x, inp.aim.y - n.pos.y) < 85)?.id;
+        if (npc) { s.interact(npc); inp.meleePressed = false; }
       }
       s.sendInput(inp);
     } else {
@@ -264,7 +283,7 @@ export class GameScene extends Phaser.Scene {
   }
 
   private handleKey(code: string) {
-    if (this.refuge?.isOpen) return; // refugiul deschis: tastele de joc sunt blocate
+    if (this.windows?.isOpen) return; // fereastra deschisă: tastele de joc sunt blocate
     if (code === 'KeyM') { this.sfx.unlock(); this.hud.setMuted(this.sfx.toggleMute()); }
     if (code === 'KeyH') this.hud.toggleHelp();
     const w = this.view;

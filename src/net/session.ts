@@ -192,6 +192,8 @@ export class Session {
         break;
       case 'profile':
       case 'reward':
+      case 'grant':
+      case 'pnote':
         this.sink?.ingest(msg);
         break;
     }

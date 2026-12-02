@@ -17,6 +17,14 @@ export class Sfx {
   private mul = 1;
   muted = false;
   private readonly level = 0.55;
+  /** Straturi de ambianță: piața (murmur + forjă) și Cripta (cor surd). Volumul lor urmează scena curentă. */
+  private layers: { hub: GainNode | null; crypt: GainNode | null; foundry: GainNode | null } = { hub: null, crypt: null, foundry: null };
+  private scene: 'foundry' | 'hub' | 'crypt' = 'foundry';
+  private cryptSticky = false;
+  private nextDrip = 0;
+  private nextCrackle = 0;
+  private lastStrike = -1;
+  private arcN = 0;
 
   unlock() {
     if (this.ctx) { void this.ctx.resume(); return; }
@@ -119,6 +127,74 @@ export class Sfx {
     const hg = c.createGain(); hg.gain.value = 0.05;
     s.connect(f); f.connect(g); g.connect(bus); hum.connect(hg); hg.connect(bus);
     s.start(); hum.start(); lfo.start();
+    this.layers.foundry = g;
+    // PIAȚA: murmur (zgomot în benzi de formanți, modulat lent) + duduit de forjă.
+    const hubG = c.createGain(); hubG.gain.value = 0; hubG.connect(bus);
+    for (const [fr, q, rate, depth] of [[420, 1.2, 0.27, 0.5], [780, 1.6, 0.41, 0.45], [1250, 2.2, 0.19, 0.3]] as [number, number, number, number][]) {
+      const n = c.createBufferSource(); n.buffer = this.noiseBuf; n.loop = true;
+      const bp = c.createBiquadFilter(); bp.type = 'bandpass'; bp.frequency.value = fr; bp.Q.value = q;
+      const am = c.createGain(); am.gain.value = 0.5;
+      const l = c.createOscillator(); l.frequency.value = rate; const lg2 = c.createGain(); lg2.gain.value = depth * 0.5; l.connect(lg2); lg2.connect(am.gain);
+      n.connect(bp); bp.connect(am); am.connect(hubG); n.start(c.currentTime, Math.random()); l.start();
+    }
+    const fo = c.createBufferSource(); fo.buffer = this.noiseBuf; fo.loop = true;
+    const fl = c.createBiquadFilter(); fl.type = 'lowpass'; fl.frequency.value = 170;
+    const fg = c.createGain(); fg.gain.value = 0.9; fo.connect(fl); fl.connect(fg); fg.connect(hubG); fo.start();
+    this.layers.hub = hubG;
+    // CRIPTA: cor surd — acorduri joase detunate prin filtre închise, cu respirație lentă; vânt rece.
+    const crG = c.createGain(); crG.gain.value = 0; crG.connect(bus);
+    const choirLp = c.createBiquadFilter(); choirLp.type = 'lowpass'; choirLp.frequency.value = 520; choirLp.Q.value = 2;
+    const form = c.createBiquadFilter(); form.type = 'peaking'; form.frequency.value = 700; form.gain.value = 9; form.Q.value = 2;
+    const breath = c.createGain(); breath.gain.value = 0.5;
+    const bl = c.createOscillator(); bl.frequency.value = 0.11; const blg = c.createGain(); blg.gain.value = 0.35; bl.connect(blg); blg.connect(breath.gain); bl.start();
+    for (const [f, d] of [[110, -6], [110, 7], [130.8, -4], [164.8, 5], [220, -8], [329.6, 3]] as [number, number][]) {
+      const o = c.createOscillator(); o.type = 'sawtooth'; o.frequency.value = f; o.detune.value = d;
+      const og = c.createGain(); og.gain.value = f < 200 ? 0.5 : 0.18; o.connect(og); og.connect(choirLp); o.start();
+    }
+    choirLp.connect(form); form.connect(breath); breath.connect(crG);
+    const wind = c.createBufferSource(); wind.buffer = this.noiseBuf; wind.loop = true;
+    const wf = c.createBiquadFilter(); wf.type = 'bandpass'; wf.frequency.value = 900; wf.Q.value = 4;
+    const wl = c.createOscillator(); wl.frequency.value = 0.07; const wlg = c.createGain(); wlg.gain.value = 500; wl.connect(wlg); wlg.connect(wf.frequency); wl.start();
+    const wg = c.createGain(); wg.gain.value = 0.12; wind.connect(wf); wf.connect(wg); wg.connect(crG); wind.start();
+    this.layers.crypt = crG;
+  }
+
+  /** Alege ambianța după scenă (turnătorie / piață / criptă), cu tranziție lină. */
+  private setScene(sc: 'foundry' | 'hub' | 'crypt') {
+    const c = this.ctx; if (!c) return;
+    this.scene = sc;
+    const t = c.currentTime;
+    this.layers.hub?.gain.setTargetAtTime(sc === 'hub' ? 0.085 : 0, t, 0.6);
+    this.layers.crypt?.gain.setTargetAtTime(sc === 'crypt' ? 0.075 : 0, t, 0.6);
+    this.layers.foundry?.gain.setTargetAtTime(sc === 'foundry' ? 0.07 : sc === 'hub' ? 0.02 : 0.02, t, 0.6);
+  }
+
+  /** Sunete de fundal programate: nicovala fierarului (sincronă cu animația), scântei de forjă, picături în criptă. */
+  private ambientEvents(w: World) {
+    const c = this.ctx; if (!c) return;
+    const now = c.currentTime;
+    const sc: 'foundry' | 'hub' | 'crypt' = w.phase === 'hub' ? 'hub' : this.cryptSticky || w.enemies.some(e => e.variant === 'echo' || e.variant === 'bellringer' || e.variant === 'cantor' || e.variant === 'clone') ? 'crypt' : /crypt|cript/i.test(`${w.dungeon?.id ?? ''} ${w.dungeon?.roomId ?? ''}`) ? 'crypt' : 'foundry';
+    if (sc === 'crypt') this.cryptSticky = true;
+    if (sc !== this.scene) this.setScene(sc);
+    if (sc === 'hub') {
+      const cyc = Math.floor(w.time / 2.2);
+      if (cyc !== this.lastStrike) {
+        this.lastStrike = cyc;
+        const lp = w.players[0], d = lp ? Math.hypot(lp.hero.pos.x + 440, lp.hero.pos.y + 40) : 400;
+        const v = Math.max(0.12, Math.min(1, 1 - d / 900));
+        this.mul = v;
+        this.tone(1180, 0.5, 'triangle', 0.2, 0, 0, 0.001); this.tone(2360, 0.35, 'sine', 0.1, 0, 0, 0.001); this.tone(3100, 0.25, 'sine', 0.05);
+        this.noise(0.05, 0.4, 'bandpass', 3500, 1800, 3); this.tone(180, 0.12, 'sine', 0.25, 90);
+        this.mul = 1;
+      }
+      if (now > this.nextCrackle) { this.nextCrackle = now + 0.25 + Math.random() * 1.1; this.mul = 0.5; this.noise(0.04, 0.12, 'highpass', 3500 + Math.random() * 2500); this.mul = 1; }
+    } else if (sc === 'crypt' && now > this.nextDrip) {
+      this.nextDrip = now + 0.9 + Math.random() * 2.6;
+      const f = 900 + Math.random() * 1100; this.mul = 0.8;
+      this.tone(f, 0.18, 'sine', 0.12, f * 0.55, 0, 0.002); this.tone(f * 2, 0.12, 'sine', 0.04, 0, 0.01);
+      this.noise(0.25, 0.05, 'bandpass', 2200, 900, 6, 0.04);
+      this.mul = 1;
+    }
   }
 
   // ------------------------------------------------------------------------------------ API public
@@ -138,7 +214,8 @@ export class Sfx {
   handle(events: GameEvent[], w: World) {
     if (!this.ctx) return;
     const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
-    const heroEv = new Set(['spearThrow', 'spearRecall', 'spearCatch', 'spearEmbed', 'dash', 'melee', 'hook', 'hookRelease', 'emberDrop', 'bolt', 'sealPlace']);
+    const heroEv = new Set(['spearThrow', 'spearRecall', 'spearCatch', 'spearEmbed', 'dash', 'melee', 'hook', 'hookRelease', 'emberDrop', 'bolt', 'sealPlace', 'nova', 'stormPlace', 'stormArc', 'stormCenter', 'overcharge', 'spearIgnite', 'boltPrimed', 'bindingPulse', 'freeze']);
+    this.ambientEvents(w);
     for (const hz of w.hazards) {
       if (hz.kind !== 'firejet') continue;
       const was = this.jetState.get(hz);
@@ -174,6 +251,9 @@ export class Sfx {
             this.tone(880, 0.35, 'triangle', 0.14, 0, 0.005); this.tone(1330, 0.3, 'sine', 0.1, 0, 0.005); this.tone(220, 0.15, 'sawtooth', 0.1, 120);
           } else if (e.source === 'throw') { this.noise(0.07, 0.3, 'bandpass', 1500, 600, 1.5); this.tone(180, 0.1, 'square', 0.12, 90); }
           else if (e.source === 'ember') { this.noise(0.1, 0.1, 'highpass', 4000); }
+          else if (e.source === 'nova') { this.tone(2600, 0.2, 'triangle', 0.1, 1400); this.noise(0.1, 0.25, 'highpass', 5000); this.tone(160, 0.12, 'sine', 0.2, 80); }
+          else if (e.source === 'storm') { this.tone(90, 0.3, 'sawtooth', 0.2, 40); this.noise(0.12, 0.3, 'bandpass', 2400, 600, 2); this.tone(1700, 0.08, 'square', 0.06, 300); }
+          else if (e.source === 'echo' || e.source === 'hot') { this.tone(100, 0.3, 'sine', 0.3, 45); this.noise(0.15, 0.25, 'lowpass', 1400, 200); }
           else if (e.source === 'bolt') { this.noise(0.08, 0.25, 'highpass', 4000); this.tone(700, 0.1, 'square', 0.08, 200); }
           else if (e.source === 'seal' || e.source === 'fire') { this.noise(0.06, 0.12, 'bandpass', 1500, 700); }
           else if (e.source === 'melee') { this.noise(0.06, 0.3, 'lowpass', 2600, 500); this.tone(150, 0.09, 'square', 0.14, 70); }
@@ -235,7 +315,7 @@ export class Sfx {
           for (let i = 0; i < 10; i++) this.noise(0.04, 0.2, 'highpass', 3000 + (i % 3) * 600, 0, 1, i * 0.07);
           this.tone(60, 1.2, 'sawtooth', 0.15, 110, 0, 0.2); this.bell(196, 2.4, 0.3, false); this.tone(784, 1.0, 'triangle', 0.1, 0, 0.5);
           break;
-        case 'roomEnter': this.tone(55, 1.6, 'sine', 0.3, 40); this.noise(1.0, 0.1, 'lowpass', 400, 120, 1, 0, 0.3); this.bell(110, 2.5, 0.2, false); break;
+        case 'roomEnter': this.cryptSticky = false; this.tone(55, 1.6, 'sine', 0.3, 40); this.noise(1.0, 0.1, 'lowpass', 400, 120, 1, 0, 0.3); this.bell(110, 2.5, 0.2, false); break;
         case 'bellCrack':
           // Momentul sonor mare: bubuitură, crăpătură de metal, clopot dezacordat și surpare.
           this.tone(34, 2.8, 'sine', 0.8, 22); this.tone(52, 1.6, 'sawtooth', 0.3, 24);
@@ -247,6 +327,52 @@ export class Sfx {
         case 'revive': [392, 523, 659, 784].forEach((f, i) => this.tone(f, 0.9, 'triangle', 0.13, 0, i * 0.09)); this.tone(98, 0.6, 'sine', 0.25, 0); break;
         case 'fireJet': if (this.ok('jet', 0.1)) { this.noise(1.0, 0.3, 'bandpass', 500, 1400, 0.8, 0, 0.05); this.tone(70, 1.0, 'sawtooth', 0.12, 45); } break;
         case 'shardImpact': if (this.ok('shard', 0.05)) { this.tone(70, 0.4, 'sine', 0.45, 30); this.noise(0.35, 0.4, 'lowpass', 3000, 300); for (let i = 0; i < 4; i++) this.tone(1800 + i * 400, 0.1, 'triangle', 0.05, 900, 0.03 * i); } break;
+        case 'interact': this.tone(740, 0.12, 'triangle', 0.1, 1100); this.tone(1480, 0.2, 'sine', 0.05, 0, 0.05); this.noise(0.04, 0.12, 'bandpass', 1800, 900, 3); break;
+        case 'nova': {
+          // Gheață: bubuitură înfundată, val de zgomot ascuțit și clinchet de cristal în trepte descendente.
+          this.tone(110, 0.5, 'sine', 0.4, 36); this.noise(0.5, 0.3, 'highpass', 6500, 1800, 0.7, 0, 0.03); this.noise(0.18, 0.4, 'bandpass', 4200, 2200, 1.5);
+          [4186, 3136, 2349, 1760, 1318].forEach((f, i) => { this.tone(f, 0.7 - i * 0.08, 'triangle', 0.09, 0, 0.05 + i * 0.045); this.tone(f * 1.5, 0.4, 'sine', 0.04, 0, 0.05 + i * 0.045); });
+          for (let i = 0; i < 6; i++) this.noise(0.03, 0.18, 'bandpass', 5000 + (i * 733) % 3000, 3000, 8, 0.08 + i * 0.05);
+          break;
+        }
+        case 'freeze': if (this.ok('freeze', 0.05)) { this.tone(3400, 0.14, 'triangle', 0.1, 2000); this.noise(0.08, 0.2, 'bandpass', 6000, 3000, 6); this.tone(900, 0.3, 'sine', 0.05, 500); } break;
+        case 'stormPlace': {
+          // Încărcare: bâzâit grav care urcă în ritmul întârzierii, trei „ping”-uri la paratrăsnete — grav și zumzăitor, nu ascuțit ca Fulgerul.
+          const D = Math.max(0.4, e.delay);
+          this.tone(70, D, 'sawtooth', 0.14, 260, 0, 0.1); this.tone(140, D, 'square', 0.05, 520, 0, 0.2); this.noise(D, 0.1, 'bandpass', 300, 1400, 3, 0, 0.3);
+          [0, 0.07, 0.14].forEach((d, i) => this.tone(900 + i * 220, 0.35, 'sine', 0.1, 0, d, 0.002));
+          for (let i = 0; i < 7; i++) this.tone(1800 + i * 90, 0.03, 'square', 0.03, 0, 0.1 + i * (D / 8));
+          break;
+        }
+        case 'stormArc': {
+          const i = this.arcN++ % 3;
+          this.noise(0.16, 0.45, 'bandpass', 2400 + i * 400, 500, 1.5); this.tone(160 + i * 40, 0.4, 'sawtooth', 0.22, 45); this.tone(60, 0.5, 'sine', 0.3, 30);
+          for (let k = 0; k < 6; k++) this.tone(700 + ((k * 421 + i * 97) % 900), 0.05, 'square', 0.05, 0, 0.02 + k * 0.025);
+          this.noise(0.6, 0.15, 'lowpass', 900, 100, 1, 0.05);
+          break;
+        }
+        case 'stormCenter':
+          this.tone(42, 1.8, 'sine', 0.8, 24); this.tone(84, 0.9, 'sawtooth', 0.3, 30); this.noise(0.25, 0.9, 'bandpass', 3800, 600, 1);
+          this.noise(1.6, 0.5, 'lowpass', 1500, 70, 1, 0.1); [1, 2, 3].forEach(k => this.tone(1500 + k * 600, 0.5, 'triangle', 0.06, 400, 0.03 * k));
+          break;
+        case 'stormFront': if (this.ok('front', 0.06)) { this.noise(0.1, 0.25, 'bandpass', 2200, 700, 2); this.tone(380, 0.18, 'sawtooth', 0.1, 120); } break;
+        case 'conductorDischarge': for (let i = 0; i < 3; i++) { this.noise(0.14, 0.35, 'bandpass', 2600, 600, 1.5, i * 0.12); this.tone(150, 0.4, 'sawtooth', 0.2, 50, i * 0.12); } this.tone(50, 1.0, 'sine', 0.4, 28); break;
+        case 'overcharge':
+          if (e.burst) { this.tone(60, 0.7, 'sine', 0.5, 28); this.noise(0.15, 0.6, 'highpass', 3000, 8000); this.tone(1900, 0.4, 'sawtooth', 0.15, 200); [0, 1, 2, 3].forEach(k => this.tone(2400 + k * 500, 0.25, 'triangle', 0.07, 800, k * 0.02)); }
+          else { this.tone(500 + e.charge * 400, 0.25, 'sine', 0.12, 1100 + e.charge * 500); this.tone(1800, 0.1, 'square', 0.05, 2600, 0.05); }
+          break;
+        case 'spearIgnite': this.noise(0.5, 0.3, 'bandpass', 500, 2600, 1.2, 0, 0.05); this.tone(200, 0.5, 'sawtooth', 0.1, 600); for (let i = 0; i < 5; i++) this.noise(0.03, 0.15, 'highpass', 4000, 0, 1, 0.05 + i * 0.06); break;
+        case 'boltPrimed':
+          if (e.consumed) { this.tone(1600, 0.1, 'triangle', 0.08, 700); }
+          else { this.tone(880, 0.2, 'triangle', 0.12, 1320); this.tone(1320, 0.3, 'triangle', 0.1, 1760, 0.08); this.noise(0.1, 0.12, 'highpass', 5000, 0, 1, 0.1); }
+          break;
+        case 'bindingPulse': this.tone(110, 0.5, 'sine', 0.3, 60); this.noise(0.3, 0.15, 'bandpass', 1200, 500, 3); for (let i = 0; i < 4; i++) this.tone(1500 + i * 130, 0.06, 'square', 0.04, 0, 0.04 + i * 0.05); break;
+        case 'echoMark': if (this.ok('echoMark', 0.08)) { this.tone(300, 0.9, 'sine', 0.12, 900, 0, 0.5); this.tone(450, 0.9, 'triangle', 0.05, 1350, 0, 0.5); this.noise(0.5, 0.08, 'bandpass', 1500, 3000, 4, 0, 0.3); } break;
+        case 'echoStrike': this.tone(90, 0.7, 'sine', 0.5, 36); this.noise(0.3, 0.45, 'lowpass', 2200, 150); this.tone(660, 0.6, 'triangle', 0.1, 330); this.tone(990, 0.6, 'triangle', 0.06, 495); this.bell(220, 1.6, 0.12, false); break;
+        case 'guardBreak': this.noise(0.1, 0.3, 'bandpass', 3000, 1500, 4); this.tone(1100, 0.3, 'triangle', 0.1, 400); this.tone(220, 0.2, 'sawtooth', 0.1, 80); break;
+        case 'branchDone': [523, 659, 784, 1047, 1319].forEach((f, i) => { this.tone(f, 0.9, 'triangle', 0.12, 0, i * 0.09); this.tone(f * 2, 0.6, 'sine', 0.04, 0, i * 0.09); }); this.bell(262, 2.5, 0.2, false); break;
+        case 'expeditionComplete': [196, 247, 294, 392, 494, 587].forEach((f, i) => { this.tone(f, 2.0, 'triangle', 0.12, 0, i * 0.16); this.tone(f * 2, 1.4, 'sine', 0.05, 0, i * 0.16); }); this.bell(147, 5, 0.4); break;
+        case 'hearthExtend': this.tone(660, 0.15, 'triangle', 0.08, 990); break;
         case 'runeChosen': this.play('choose'); this.tone(1568, 0.8, 'sine', 0.08, 0, 0.1); break;
         case 'modeChanged': this.tone(e.takeover ? 880 : 620, 0.12, 'triangle', 0.1, e.takeover ? 1200 : 440); break;
         case 'modChosen': this.play('choose'); break;

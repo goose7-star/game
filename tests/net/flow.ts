@@ -78,7 +78,7 @@ export default async function flowTests(check: Check) {
     // Fierărie prin ProfileService (server autoritar).
     const bz0 = sW.profile!.bronze;
     const b1 = await sW.buy('hook_spear');
-    const refuse = await sW.sell(b1.item!.id).then(async () => { await sW.equip(b1.item!.id); return sW.sell(b1.item!.id); });
+    await sW.equip(b1.item!.id); const refuse = await sW.sell(b1.item!.id);
     check('Fierărie pe server: cumpără (bronz scade), vânzarea piesei echipate e refuzată', b1.applied && !!b1.item && sW.profile!.bronze < bz0 && !refuse.applied && /echipată/.test(refuse.error ?? ''), `${bz0}→${sW.profile!.bronze}`);
     // Poarta.
     const lock = newProfile('fl-N', 'N');
@@ -174,9 +174,9 @@ export default async function flowTests(check: Check) {
     await sA.setSkills({ q: 'nova', e: 'seal' });
     A.restart(); run(server, [A, B], 3);
     const pa = m.world.player(A.pid)!, pb = m.world.player(B.pid)!;
-    check('Loadout per jucător în partidă: A are Nova pe Q și evoluția Fulger în lanț; B nu', pa.skills.q === 'nova' && pa.evolutions.bolt === 'chain_bolt' && pb.skills.q === 'bolt' && !pb.evolutions.bolt);
+    check('Loadout per jucător în partidă: A are Nova pe Q și evoluția Fulger în lanț; B nu', pa.skills.q === 'nova' && pa.evolutions.bolt === 'chain_bolt' && pb.skills.q === 'bolt' && pb.evolutions[evo.skill!] === evo.effect && pa.evolutions[evo.skill!] !== undefined);
     const va = A.view.player(A.pid)!, vb = A.view.player(B.pid)!;
-    check('Clientul vede magiile și evoluțiile fiecărui jucător (HUD per jucător)', va.skills.q === 'nova' && vb.skills.q === 'bolt' && va.evolutions.bolt === 'chain_bolt' && !vb.evolutions.bolt);
+    check('Clientul vede magiile și evoluțiile fiecărui jucător (HUD per jucător)', va.skills.q === 'nova' && vb.skills.q === 'bolt' && va.evolutions.bolt === 'chain_bolt' && vb.evolutions[evo.skill!] === evo.effect);
     A.close(); B.close(); sA.close(); sB.close();
   }
 

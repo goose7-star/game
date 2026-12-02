@@ -224,15 +224,24 @@ export function drawBellShard(g: G, time: number, swing: number, R: number) {
   g.fillStyle(0x000000, 0.45); g.fillEllipse(0, 0, R * 2.8, R * 1.4);
   g.fillStyle(0x15100d, 1); g.fillEllipse(0, 2, R * 2.4, R * 1.2);
   g.fillStyle(0x2a2018, 1); g.fillEllipse(0, -1, R * 2.2, R * 1.1);
-  const jag = [[-0.98, 0], [-1.0, -0.2], [-0.84, -0.78], [-0.9, -1.0], [-0.55, -1.12], [-0.34, -0.96], [-0.08, -1.34], [0.18, -1.0], [0.46, -1.2], [0.7, -0.92], [0.94, -0.7], [1.0, -0.2], [0.98, 0]];
-  const shell = (c: number, e: number) => { g.fillStyle(c, 1); g.beginPath(); jag.forEach(([x, y], i) => (i ? g.lineTo(x * (R - e) + sw * (-y), y * H * 0.85) : g.moveTo(x * (R - e), y * H * 0.85))); g.closePath(); g.fillPath(); };
+  const prof = (f: number) => R * (0.66 + 0.38 * Math.pow(1 - f, 2.2));
+  const zig = [0.2, 0.7, 0.35, 1, 0.45, 0.85, 0.15, 0.6, 0.3];
+  const outline = (e: number): Vec[] => {
+    const pts: Vec[] = [];
+    for (let i = 0; i <= 6; i++) { const f = (0.74 * i) / 6; pts.push({ x: -(prof(f) - e) + sw * f, y: -H * f }); }
+    const fl = 0.74, xl = prof(fl) - e;
+    zig.forEach((z, i) => pts.push({ x: -xl + (2 * xl * (i + 1)) / (zig.length + 1) + sw, y: -H * (fl + 0.2 * z) }));
+    for (let i = 6; i >= 0; i--) { const f = (0.74 * i) / 6; pts.push({ x: prof(f) - e + sw * f, y: -H * f }); }
+    return pts;
+  };
+  const shell = (c: number, e: number) => { g.fillStyle(c, 1); g.beginPath(); outline(e).forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.closePath(); g.fillPath(); };
   shell(0x0a0706, -3); shell(0x6a4320, 0);
-  g.fillStyle(PAL.bronze, 1); g.beginPath(); g.moveTo(-R * 0.95, -2); g.lineTo(-R * 0.9, -H * 0.66); g.lineTo(-R * 0.5, -H * 0.9); g.lineTo(-R * 0.36, -H * 0.5); g.lineTo(-R * 0.5, -2); g.closePath(); g.fillPath();
-  g.fillStyle(0x3a2412, 0.7); g.beginPath(); g.moveTo(R * 0.5, -2); g.lineTo(R * 0.4, -H * 0.8); g.lineTo(R * 0.9, -H * 0.55); g.lineTo(R * 0.98, -2); g.closePath(); g.fillPath();
+  g.fillStyle(PAL.bronze, 1); g.beginPath(); g.moveTo(-prof(0), -2); g.lineTo(-prof(0.74), -H * 0.74); g.lineTo(-prof(0.74) + R * 0.3, -H * 0.84); g.lineTo(-R * 0.36, -H * 0.5); g.lineTo(-R * 0.5, -2); g.closePath(); g.fillPath();
+  g.fillStyle(0x3a2412, 0.7); g.beginPath(); g.moveTo(R * 0.5, -2); g.lineTo(R * 0.4, -H * 0.8); g.lineTo(prof(0.74), -H * 0.74); g.lineTo(prof(0), -2); g.closePath(); g.fillPath();
   g.lineStyle(5, 0x3a2412, 1); g.lineBetween(-R * 0.95, -H * 0.3, R * 0.95, -H * 0.3);
   g.lineStyle(2, PAL.bronzeHot, 0.5); g.lineBetween(-R * 0.95, -H * 0.3 - 3, R * 0.95, -H * 0.3 - 3);
   // Interiorul ruptei (întuneric) și crăpătura aprinsă.
-  g.fillStyle(0x0a0706, 1); g.fillEllipse(0, -H * 0.88, R * 0.9, R * 0.28); g.fillStyle(0x24150a, 1); g.fillEllipse(0, -H * 0.88, R * 0.7, R * 0.18);
+  g.fillStyle(0x0a0706, 1); g.fillEllipse(0, -H * 0.9, R * 1.0, R * 0.3); g.fillStyle(0x24150a, 1); g.fillEllipse(0, -H * 0.9, R * 0.78, R * 0.2);
   const pulse = 0.8 + 0.2 * Math.sin(time * 3) + swing * 0.4;
   const crack = [[-4, -H * 0.9], [-12, -H * 0.7], [6, -H * 0.55], [-8, -H * 0.38], [7, -H * 0.2], [-2, -3]];
   g.lineStyle(8, PAL.bronzeHot, 0.2 * pulse); g.beginPath(); crack.forEach(([x, y], i) => (i ? g.lineTo(x, y) : g.moveTo(x, y))); g.strokePath();
@@ -257,10 +266,10 @@ function drawGateArch(g: G, gl: G, x: number, y0: number, y1: number, time: numb
   // Fundalul deschiderilor (planul x): stânga = Turnătoria (jar), dreapta = Cripta (rece, verzui).
   const open = (u0: number, u1: number, cold: boolean) => {
     const A = P3(x + 4, ym - u0 * hy, 0), B = P3(x + 4, ym - u1 * hy, 0), C = P3(x + 4, ym - u1 * hy, 118), D = P3(x + 4, ym - u0 * hy, 118);
-    quad(g, [A, B, C, D], 0x050302, a);
+    quad(g, [A, B, C, D], 0x050302, a * 0.28);
     const f = 0.8 + 0.2 * Math.sin(time * 3 + (cold ? 2 : 0));
     const lo = cold ? 0x1d2a4a : 0x7a2e0c, hi = cold ? 0x6f86c8 : 0xff9a2a;
-    for (let k = 0; k < 6; k++) { const z = 118 * (k / 6); const A2 = P3(x + 4, ym - u0 * hy, z), B2 = P3(x + 4, ym - u1 * hy, z), C2 = P3(x + 4, ym - u1 * hy, z + 118 / 6), D2 = P3(x + 4, ym - u0 * hy, z + 118 / 6); quad(g, [A2, B2, C2, D2], k < 3 ? lo : hi, (0.25 + 0.1 * (5 - k)) * a * f * (k < 3 ? 1 : 0.6)); }
+    for (let k = 0; k < 6; k++) { const z = 118 * (k / 6); const A2 = P3(x + 4, ym - u0 * hy, z), B2 = P3(x + 4, ym - u1 * hy, z), C2 = P3(x + 4, ym - u1 * hy, z + 118 / 6), D2 = P3(x + 4, ym - u0 * hy, z + 118 / 6); quad(g, [A2, B2, C2, D2], k < 3 ? lo : hi, (0.06 + 0.035 * (5 - k)) * a * f * (k < 3 ? 1 : 0.6)); }
     const m = P3(x + 20, ym - (u0 + u1) / 2 * hy, 40);
     gl.fillStyle(cold ? 0x7a9cff : 0xff8a1a, 0.18 * f * a); gl.fillEllipse(m.x, m.y, 150, 100);
     gl.fillStyle(cold ? PAL.candle : 0xffd27a, 0.1 * f * a); gl.fillEllipse(m.x, m.y + 16, 70, 40);
@@ -414,7 +423,7 @@ export class HubView {
     const piers = obs.filter(o => o.kind === 'pillar').sort((a, b) => a.pos.y - b.pos.y);
     if (piers.length >= 2) {
       const x = piers[0].pos.x, y0 = piers[0].pos.y, y1 = piers[1].pos.y;
-      add('arch', x, (y0 + y1) / 2, boxHull(x, (y0 + y1) / 2, 22, (y1 - y0) / 2 + 30, 172), (g, gl, a) => drawGateArch(g, gl, x, y0, y1, this.t, a));
+      add('arch', x, (y0 + y1) / 2, hull(archPts(x, y0, y1)), (g, gl, a) => drawGateArch(g, gl, x, y0, y1, this.t, a));
     }
     // Nicovala (decor, lângă fierărie) — o legăm de poziția fierarului.
     const sm = NPC_FIG.smith;
@@ -459,7 +468,7 @@ export class HubView {
       top.fillStyle(near ? 0xffffff : PAL.relic, 1); top.fillTriangle(m.x - 6, m.y + dy - 13, m.x + 6, m.y + dy - 13, m.x, m.y + dy - 3);
       // Numele locului (mereu), indicația completă când e aproape.
       const f = this.figure(n.id), key = 'p' + n.id, kk = 'k' + n.id;
-      const top0 = n.id === 'reborn' ? m.y - 190 : f.y - FIGURE_H[n.id] - 28 - (n.id === 'gate' ? 36 : 0);
+      const top0 = n.id === 'reborn' ? m.y - 190 : n.id === 'gate' ? P3(610, 265).y - 232 : f.y - FIGURE_H[n.id] - 28;
       const cx = n.id === 'reborn' ? P3(-420, 440).x : n.id === 'gate' ? P3(610, 265).x : f.x;
       want.add(key);
       let t = this.labels.get(key);
@@ -504,14 +513,20 @@ export class HubView {
   }
 }
 
+function archPts(x: number, y0: number, y1: number): Vec[] {
+  const ym = (y0 + y1) / 2, hy = (y1 - y0) / 2 + 30, o: Vec[] = [];
+  for (const sx of [-22, 22]) for (const sy of [-hy, hy]) o.push(P3(x + sx, ym + sy, 150), P3(x + sx, ym + sy, 172));
+  return o;
+}
+
 function drawRebornExtras(gl: G, g: G, s: Vec, time: number) {
   // Coloană de lumină aurie, jeratic ascendent, ghirlandă de lumânări la baza altarului.
   const f = 0.75 + 0.25 * Math.sin(time * 2.2);
-  for (let i = 0; i < 4; i++) { const w = 70 - i * 15; gl.fillStyle(0xffd27a, 0.06 * f); gl.fillRect(s.x - w / 2, s.y - 420, w, 420); }
-  gl.fillStyle(0xffffff, 0.1 * f); gl.fillRect(s.x - 4, s.y - 420, 8, 420);
+  for (let i = 0; i < 4; i++) { const w = 54 - i * 12; gl.fillStyle(0xffd27a, 0.045 * f); gl.fillRect(s.x - w / 2, s.y - 300, w, 300); }
+  gl.fillStyle(0xffffff, 0.07 * f); gl.fillRect(s.x - 3, s.y - 300, 6, 300);
   gl.fillStyle(0xffa23a, 0.2 * f); gl.fillEllipse(s.x, s.y, 220, 110);
   for (let i = 0; i < 14; i++) {
-    const k = (time * 0.25 + i / 14) % 1, x = s.x + Math.sin(i * 2.7 + time * 0.8) * (24 + k * 10), y = s.y - 30 - k * 200;
+    const k = (time * 0.25 + i / 14) % 1, x = s.x + Math.sin(i * 2.7 + time * 0.8) * (24 + k * 10), y = s.y - 30 - k * 170;
     gl.fillStyle(i % 2 ? 0xffd27a : 0xffffff, 0.85 * (1 - k)); gl.fillCircle(x, y, 2.4 * (1 - k * 0.6));
   }
   for (let i = 0; i < 6; i++) {

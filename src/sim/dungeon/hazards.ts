@@ -116,7 +116,10 @@ export function plateStep(plates: NonNullable<import('./types').RoomDef['plates'
   const k = Math.floor(t / dur);
   const set = new Set<number>(plates.patterns[k % plates.patterns.length]);
   // Mai târziu, două tipare se suprapun (rămân mereu plăci libere).
-  if (k >= 5) for (const i of plates.patterns[(k * 3 + 1) % plates.patterns.length]) set.add(i);
+  if (k >= 5) {
+    const both = new Set<number>([...set, ...plates.patterns[(k * 3 + 1) % plates.patterns.length]]);
+    if (both.size <= plates.pos.length - 3) for (const i of both) set.add(i);
+  }
   return { k, lit: [...set], phase: t - k * dur };
 }
 

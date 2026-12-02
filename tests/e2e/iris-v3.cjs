@@ -10,7 +10,7 @@ const which = process.argv[2] || 'all';
   await new Promise(r => setTimeout(r, 3500));
   const b = await chromium.launch();
   const page = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
-  const errs = []; page.on('pageerror', e => errs.push(e.message)); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  const errs = [];  page.on('pageerror', e => errs.push(e.message)); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); else if (m.text().startsWith('[')) console.log('PAGE', m.text()); });
   await page.goto(`http://localhost:${PORT}/`); await page.waitForTimeout(1500);
   await page.click('#b-start'); await page.waitForSelector('#lb-solo', { state: 'visible' });
   await page.click('#lb-solo'); await page.waitForTimeout(1500);
@@ -36,6 +36,15 @@ const which = process.argv[2] || 'all';
     await hero(300, -160, 420, -300); await shot('hub-curte');
     await page.evaluate(() => { const w = window.__game.serverWorld; const p = w.players[0]; p.skills.q = 'bolt'; });
     await page.keyboard.press('KeyQ'); await page.waitForTimeout(150); await shot('hub-curte-fulger');
+  }
+  if (which === 'crypt' || which === 'all') {
+    await page.evaluate(() => { window.__game.debug.god(true); const w = window.__game.serverWorld; const p = w.players[0]; for (const k of ['nova', 'storm']) if (!p.unlockedSkills.includes(k)) p.unlockedSkills.push(k); });
+    await page.evaluate(() => window.__game.debug.skipTo('crypt'));
+    await page.waitForTimeout(2500); await hero(-560, 0, 0, 0); await shot('cripta-galerie');
+    await page.evaluate(() => window.__game.debug.skipTo('crypt_ossuary'));
+    await page.waitForTimeout(2500); await hero(20, 0, 190, 0);
+    for (let i = 0; i < 3; i++) await shot('cripta-clopotar-' + i);
+    await page.evaluate(() => { const w = window.__game.serverWorld; console.log(JSON.stringify(w.enemies.map(e => [e.kind, e.variant, e.guardId, e.guardRadius, e.id]))); });
   }
   console.log('erori:', errs.slice(0, 8));
   await b.close(); vite.kill();
