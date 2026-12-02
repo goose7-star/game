@@ -529,9 +529,20 @@ export class GameServer {
 
   // ─────────────────────────────── recompense ───────────────────────────────
 
+  /** Ce s-a întâmplat în expediție pentru un jucător (intrarea recompensei; aceeași pe server și pe client). */
+  private runOf(m: Match, mem: Member, victory: boolean): RunSummary {
+    const w = m.world, p = w.player(mem.pid);
+    return sanitizeRun({
+      dungeonId: m.exp.dungeonId, difficulty: m.exp.difficulty, branch: m.exp.branch, victory,
+      kills: p?.stats.kills ?? 0, time: w.time, build: p?.build ?? {}, mastery: p?.masteryGain ?? {},
+      skills: p?.unlockedSkills ?? [], branchDone: [...m.branchDone], damageTaken: p?.stats.damageTaken ?? 0,
+    });
+  }
+
   /**
    * Sfârșitul unei expediții: recompensa fiecărui jucător, o singură dată per generație.
    * Node: buildReward + applyReward pe profilul salvat (idempotent și la nivel de profil, prin `claimed`).
+   * Fără stocare: clientul primește `run` și construiește aceeași recompensă (aceleași funcții pure).
    */
   settle(m: Match) {
     if (m.settledGen === m.gen || !m.world.over) return;
@@ -539,17 +550,18 @@ export class GameServer {
     const victory = m.world.phase === 'victory';
     const store = this.opts.profiles;
     for (const mem of m.members) {
-      const p = m.world.player(mem.pid);
-      const kills = p?.stats.kills ?? 0;
+      // O piesă personală rămasă pe jos nu se pierde: se acordă la final (același id → fără dublură).
+      if (m.drops.get(mem.pid) === false) this.grantFirstDrop(m, mem);
+      const run = this.runOf(m, mem, victory);
       const id = `${m.code}:${m.gen}:${mem.charId}`;
-      let msg: RewardMsg = { t: 'reward', id, kills, victory };
+      let msg: RewardMsg = { t: 'reward', id, kills: run.kills, victory, run };
       if (store) {
         const prof = this.loadProfile(mem.charId, mem.name);
-        const reward = buildReward(id, prof, kills, victory);
+        const reward = buildReward(id, prof, run);
         const res = applyReward(prof, reward);
-        if (res.applied) store.put(res.profile);
-        msg = { ...msg, notice: { reward, applied: res.applied, levelsGained: res.levelsGained }, p: res.profile };
-        this.opts.log?.(`recompensă ${id}: +${reward.xp} XP, ${reward.items.length} obiecte${res.applied ? '' : ' (deja aplicată)'}`);
+        if (res.applied) { store.put(res.profile); this.syncMember(mem, res.profile); }
+        msg = { ...msg, notice: { reward, applied: res.applied, levelsGained: res.levelsGained, newEvolutions: res.newEvolutions }, p: res.profile };
+        this.opts.log?.(`recompensă ${id}: +${reward.xp} XP, +${reward.bronze} bronz, ${reward.items.length} obiecte${res.applied ? '' : ' (deja aplicată)'}`);
         this.sendToChar(mem.charId, msg);
       } else if (mem.conn) {
         this.send(mem.conn, msg);
@@ -557,6 +569,157 @@ export class GameServer {
       m.grants.set(mem.pid, msg);
     }
     this.onSeriesEnd(m, victory);
+  }
+
+  // ─────────────────────────────── evenimente World → progres ───────────────────────────────
+
+  private memberByPid(m: Match, pid: string | undefined) { return pid ? m.members.find(x => x.pid === pid) : undefined; }
+
+  /** Evenimentele simulării care cer o reacție a serverului (recompense, drop personal, magii descoperite). */
+  private onEvents(m: Match, evs: GameEvent[]) {
+    for (const e of evs) {
+      switch (e.type) {
+        case 'branchDone': m.branchDone.add(e.kind); break;
+        case 'roomEnter':
+          // Prima piesă simplă: apare după Sala Lanțurilor (camera 1) pentru personajele care n-au primit-o încă.
+          if (e.index === 1 && m.exp.dungeonId === 'foundry') this.dropFirstPieces(m);
+          break;
+        case 'pickup': {
+          const mem = e.kind === 'gear' ? this.memberByPid(m, e.pid) : undefined;
+          if (mem && m.drops.get(mem.pid) === false) this.grantFirstDrop(m, mem);
+          break;
+        }
+        case 'skillUnlocked': { const mem = this.memberByPid(m, e.pid); if (mem) this.persistUnlock(mem, e.skill); break; }
+        case 'skillEquipped': { const mem = this.memberByPid(m, e.pid); if (mem) this.persistSkills(m, mem); break; }
+      }
+    }
+  }
+
+  /** Drop personal (pickup) al primei piese simple, pentru fiecare jucător care n-a primit-o. */
+  private dropFirstPieces(m: Match) {
+    const w = m.world;
+    for (const mem of m.members) {
+      if (this.firstDropDone(mem) || m.drops.has(mem.pid)) continue;
+      const p = w.player(mem.pid);
+      if (!p) continue;
+      const pos = { x: p.hero.pos.x + 80, y: p.hero.pos.y };
+      w.pickups.push({ id: w.id(), kind: 'gear', pos, t: 0, owner: mem.pid });
+      w.emit({ type: 'drop', pos: { ...pos }, kind: 'gear', pid: mem.pid });
+      w.emit({ type: 'message', text: 'Ai găsit o piesă de echipament. Ridic-o și echipeaz-o din fereastra personajului.', duration: 6, pid: mem.pid });
+      m.drops.set(mem.pid, false);
+    }
+  }
+
+  private firstDropDone(mem: Member): boolean {
+    if (this.opts.profiles) return this.loadProfile(mem.charId, mem.name).claimed.includes(firstDropId(mem.charId));
+    return mem.firstDrop;
+  }
+
+  /** Acordă prima piesă (idempotent pe id `first:<charId>`): cu stocare în profil, altfel clientului. */
+  private grantFirstDrop(m: Match, mem: Member) {
+    m.drops.set(mem.pid, true);
+    const id = firstDropId(mem.charId);
+    const store = this.opts.profiles;
+    if (store) {
+      const prof = this.loadProfile(mem.charId, mem.name);
+      const r = grantItem(prof, id, FIRST_DROP_BASE, 'comun');
+      if (r.applied) { store.put(r.profile); this.syncMember(mem, r.profile); this.sendToChar(mem.charId, { t: 'profile', p: r.profile }); }
+    } else if (!mem.firstDrop) {
+      mem.firstDrop = true;
+      if (mem.conn) this.send(mem.conn, { t: 'grant', id, base: FIRST_DROP_BASE, rarity: 'comun' });
+    }
+    this.opts.log?.(`piesa personală a lui ${mem.name}: ${FIRST_DROP_BASE}`);
+  }
+
+  /** Magie descoperită în expediție: persistată imediat (Node) sau trimisă clientului (profil la client). */
+  private persistUnlock(mem: Member, skill: SkillId) {
+    const store = this.opts.profiles;
+    if (store) {
+      const prof = this.loadProfile(mem.charId, mem.name);
+      const r = unlockSkill(prof, skill);
+      if (r.applied) { store.put(r.profile); this.syncMember(mem, r.profile); this.sendToChar(mem.charId, { t: 'profile', p: r.profile }); }
+    } else if (mem.conn) this.send(mem.conn, { t: 'pnote', k: 'unlock', skill });
+  }
+
+  /** Magiile de pe Q/E schimbate în partidă (act equipSkill) → profilul. */
+  private persistSkills(m: Match, mem: Member) {
+    const p = m.world.player(mem.pid);
+    if (!p) return;
+    const store = this.opts.profiles;
+    if (store) {
+      const prof = this.loadProfile(mem.charId, mem.name);
+      const r = applyOp(prof, 'skills', { skills: p.skills });
+      if (r.applied) { store.put(r.profile); this.sendToChar(mem.charId, { t: 'profile', p: r.profile }); }
+    } else if (mem.conn) this.send(mem.conn, { t: 'pnote', k: 'skills', skills: { ...p.skills } });
+  }
+
+  // ─────────────────────────────── acțiuni per jucător (act) ───────────────────────────────
+
+  private onAct(m: Match, mem: Member, fn: string, args: (string | number | boolean)[]) {
+    const w = m.world;
+    switch (fn) {
+      case 'interact': w.interact(mem.pid, String(args[0] ?? '')); return;
+      case 'equipSkill': {
+        const [slot, skill] = args;
+        if ((slot === 'q' || slot === 'e') && typeof skill === 'string') w.equipSkill(mem.pid, slot, skill as SkillId);
+        return;
+      }
+      case 'enterHub': return this.enterHub(m);
+      case 'startExpedition': return this.startExpedition(m, mem, String(args[0] ?? ''), String(args[1] ?? 'normal'), Number(args[2]) || 1);
+    }
+    const act = ACTS[fn];
+    if (act) act(w, mem.pid, args);
+  }
+
+  /** Poate acest personaj porni expediția? (profilul din stocare sau rezumatul primit de la client) */
+  private canStartFor(mem: Member, dungeonId: string, difficulty: string) {
+    const unlocks = this.opts.profiles ? this.loadProfile(mem.charId, mem.name).unlocks : mem.unlocks;
+    return canStart({ unlocks }, dungeonId, difficulty);
+  }
+
+  /** Poarta: alege expediția (validată pe deblocările personajului) și o pornește pentru toată partida. */
+  startExpedition(m: Match, mem: Member, dungeonId: string, difficulty: string, seriesN = 1) {
+    const w = m.world;
+    if (!(w.phase === 'hub' || w.over)) return; // doar între expediții
+    const chk = this.canStartFor(mem, dungeonId, difficulty);
+    if (!chk.ok) { w.emit({ type: 'message', text: chk.error ?? 'Expediția nu poate porni.', duration: 4, pid: mem.pid }); return; }
+    m.exp = { dungeonId: chk.dungeonId, difficulty: chk.difficulty, branch: chk.branch };
+    const n = Math.max(1, Math.min(SERIES_MAX, Math.round(seriesN)));
+    this.opts.log?.(`${mem.name} pornește ${chk.dungeonId}/${chk.difficulty}${chk.branch ? ' cu ramificație' : ''}${n > 1 ? ` (serie de ${n})` : ''} în ${m.code}`);
+    if (n > 1) {
+      m.series = { ...defaultSeries(), total: n, accepted: { [mem.pid]: true } };
+      m.pauseLeft = -1;
+      this.checkSeriesAccepted(m); // solo: pornește imediat; duo: așteaptă acceptul celuilalt
+      this.pushSeries(m);
+      return;
+    }
+    m.series = defaultSeries();
+    this.restartMatch(m);
+    this.pushSeries(m);
+  }
+
+  /** „Întoarce-te în piață”: după victorie / înfrângere, fizic (w.enterHub), cu loadout-ul reîmprospătat. Oprește seria. */
+  enterHub(m: Match) {
+    const w = m.world;
+    if (!w.over) return;
+    if (m.settledGen !== m.gen) this.settle(m);
+    for (const mem of m.members) this.refreshLoadout(mem);
+    w.enterHub();
+    for (const mem of m.members) w.applyLoadout(mem.pid, mem.loadout);
+    const s = m.series;
+    if (s.active) { s.active = false; s.ended = 'stopped'; s.nextIn = 0; }
+    m.pauseLeft = -1;
+    this.pushSeries(m);
+  }
+
+  /** Expediția nouă: World-ul proaspăt pornește pe dungeonul ales (World.startExpedition / director.startExpedition al lui Nyx). */
+  private beginExpedition(m: Match) {
+    const w = m.world, x = m.exp;
+    const opts = { branch: x.branch };
+    const fn = (w as unknown as { startExpedition?: (d: string, df: string, o: object) => void }).startExpedition;
+    if (typeof fn === 'function') { fn.call(w, x.dungeonId, x.difficulty, opts); return; }
+    const dfn = (director as unknown as Record<string, unknown>).startExpedition as ((w: World, d: string, df: string, o: object) => void) | undefined;
+    if (typeof dfn === 'function') dfn(w, x.dungeonId, x.difficulty, opts);
   }
 
   // ─────────────────────────────── serii ───────────────────────────────

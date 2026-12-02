@@ -15,6 +15,7 @@ import { damageHero, type World } from './world';
 import { scaledCount, spawnScaled } from './dungeon/scale';
 import { addHotSector } from './dungeon/hazards';
 import { updateCantor } from './boss_cantor';
+import { enemySpeedMul } from './skills/common';
 
 export const BOSS = {
   speed: 92, bellSpeed: 150,
@@ -61,6 +62,7 @@ export function bossFloor(e: Enemy): number {
 function setSt(e: Enemy, s: string) { e.state = s; e.stateT = 0; }
 
 function toward(e: Enemy, dir: Vec, speed: number, dt: number) {
+  speed *= enemySpeedMul(e);
   e.pos.x += dir.x * speed * dt;
   e.pos.y += dir.y * speed * dt;
   e.vel = scale(dir, speed);

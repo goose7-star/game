@@ -1,5 +1,6 @@
 import { EFFECTS, GEAR_EFFECTS, SKILLS } from '../sim/content/catalog';
 import { nearNpc } from '../sim/hub';
+import { skillCooldown } from '../sim/skills';
 // Interfață DOM peste canvas (în română): ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
 // #ui are pointer-events: none; doar butoanele/cărțile/ecranele modale captează mouse-ul, deci jocul rămâne jucabil.
 import { CFG } from '../sim/config';
@@ -375,16 +376,12 @@ export class Hud {
     this.set('boss-nm', dgb?.phase2 ? 'Turnătorul — clopotul crăpat' : 'Turnătorul');
 
     // Sloturile Q / E: ORICE magie echipată (pictogramă, nume, reîncărcare din erou) + efectele active cu sursele lor.
-    const hx = h as unknown as Record<string, number | undefined>;
-    const cdOf: Record<SkillId, [number | undefined, number | undefined]> = {
-      bolt: [h.boltCd, h.boltCdMax], seal: [h.sealCd, h.sealCdMax], nova: [hx.novaCd, hx.novaCdMax], storm: [hx.stormCd, hx.stormCdMax],
-    };
     const gear = (lp as unknown as { loadout?: { gear?: { sealDurationMul: number; boltCdMul: number } } }).loadout?.gear;
     const bm = gear?.boltCdMul ?? 1, sm = gear?.sealDurationMul ?? 1;
     const eff = w.activeEffects ? w.activeEffects(lp) : [];
     for (const k of ['q', 'e'] as const) {
       const sk = lp.skills?.[k] ?? (k === 'q' ? 'bolt' : 'seal');
-      const [cd, max] = cdOf[sk];
+      const { cd, max } = skillCooldown(h, sk);
       const busy = (cd ?? 0) > 0 && max !== undefined && max > 0;
       this.set(`sk-${k}-ic`, SKILL_ICON[sk]);
       (this.el[`sk-${k}-cd`] as HTMLElement).style.height = busy ? Math.min(100, (cd! / max!) * 100) + '%' : '0%';
@@ -404,9 +401,14 @@ export class Hud {
     }).join('') : '<span class="small">fără efecte</span>');
 
     // Efecte de luptă: încărcăturile Suprasarcinii, Fulger pregătit, suliță aprinsă, centrul furtunii.
-    const fx = ((lp as unknown as { fx?: PlayerFx }).fx) ?? {};
+    const ens = w.enemies.filter(e => e.alive);
+    const ocN = Math.max(0, ...ens.map(e => e.ai.charge ?? 0));
+    const fx: PlayerFx = {
+      overcharge: ocN, primedBolt: !!h.boltPrimed, spearIgnited: !!lp.spear.ignited,
+      stormCenter: w.hazards.some(z => z.kind === 'storm' && z.owner === lp.id && z.stage !== 'done' && (z.spearReady || z.centerActive)),
+    };
     const hasOver = eff.some(x => x.id === 'overcharge');
-    const maxOv = fx.overchargeMax ?? 3, ov = Math.max(0, Math.min(maxOv, fx.overcharge ?? 0));
+    const maxOv = 3, ov = Math.max(0, Math.min(maxOv, fx.overcharge ?? 0));
     const chips: string[] = [];
     if (hasOver) chips.push(`<span class="fxc oc" title="${esc(EFFECTS.overcharge.desc)}">Suprasarcină ${Array.from({ length: maxOv }, (_, i) => `<i class="pip${i < ov ? ' on' : ''}"></i>`).join('')}</span>`);
     if (fx.primedBolt) chips.push('<span class="fxc primed" title="Returul a lovit doi inamici: următorul Fulger are un salt suplimentar.">Fulger pregătit</span>');

@@ -13,7 +13,7 @@ export interface RefugeCallbacks {
 
 export const RARITY_COLOR: Record<Rarity, string> = { comun: '#cdbfa8', rar: '#6fb8ff', legendar: '#ffc640' };
 export const RARITY_LABEL: Record<Rarity, string> = { comun: 'comun', rar: 'rar', legendar: 'legendar' };
-const SLOT_LABEL: Record<ItemSlot, string> = { talisman: 'Talisman', ring: 'Inel' };
+const SLOT_LABEL: Record<ItemSlot, string> = { talisman: 'Talisman', ring: 'Inel', weapon: 'Armă', helm: 'Coif', armor: 'Armură', boots: 'Bocanci' };
 
 export const esc = (s: string) => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]!));
 

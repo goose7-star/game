@@ -22,7 +22,7 @@ type Seal = Extract<Hazard, { kind: 'seal' }>;
  * Amortizarea deplasării inamicilor încetiniți, aplicată aici cât timp AI-ul (enemies.ts / boss.ts) nu folosește
  * enemySpeedMul. Când Nyx aplică enemySpeedMul în moveToward, setați SLOW_FALLBACK = false (altfel s-ar aplica de două ori).
  */
-export const SLOW_FALLBACK = true;
+export const SLOW_FALLBACK = false;
 
 /** Apelat pentru jucătorul curent (w.cur), după erou și suliță. */
 export function updateSkills(w: World, input: InputState, dt: number) {

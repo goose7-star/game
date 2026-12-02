@@ -10,6 +10,7 @@ import { confineGeom } from '../geom';
 import type { Enemy, EnemyVariant, Vec } from '../types';
 import { damageHero, type World } from '../world';
 import { scaleOf } from './scale';
+import { enemySpeedMul } from '../skills/common';
 import type { Scaling } from './types';
 
 export const CR = {
@@ -40,7 +41,7 @@ function sayOnce(w: World, key: string, text: string, duration = 5) {
 }
 
 function moveTo(e: Enemy, dir: Vec, speed: number, dt: number) {
-  const m = (e as unknown as { slowT?: number }).slowT && (e as unknown as { slowT: number }).slowT > 0 ? 0.5 : 1;
+  const m = enemySpeedMul(e);
   e.pos.x += dir.x * speed * m * dt; e.pos.y += dir.y * speed * m * dt;
   e.vel = scale(dir, speed * m);
 }

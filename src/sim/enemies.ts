@@ -5,6 +5,8 @@ import { copy, dirTo, dist, len, norm, rot, scale, sub, add } from './math';
 import type { Enemy, EnemyKind, Vec } from './types';
 import { damageHero, type World } from './world';
 import { initBoss, updateBoss } from './boss';
+import { enemySpeedMul } from './skills/common';
+import { updateGuards, updateVariant } from './dungeon/variants';
 
 /** Tuning inamici. */
 export const EN = {
@@ -52,6 +54,7 @@ export function setState(e: Enemy, s: string) {
 }
 
 export function updateEnemies(w: World, dt: number) {
+  updateGuards(w);
   for (const e of w.enemies) {
     if (!e.alive) continue;
     // Fiecare inamic urmărește eroul viu cel mai apropiat (devine „jucătorul curent” pentru AI).
@@ -66,7 +69,8 @@ export function updateEnemies(w: World, dt: number) {
     e.vel.x = 0; e.vel.y = 0;
     if (e.kind === 'dummy') { e.knock.x = 0; e.knock.y = 0; continue; }
     if (e.kind === 'boss') { updateBoss(w, e, dt); continue; }
-    if (e.state === 'hooked') setState(e, 'chase'); // eliberat fără amețire (siguranță)
+    if (e.variant) { if (e.state === 'hooked') setState(e, 'chase'); }
+    else if (e.state === 'hooked') setState(e, 'chase'); // eliberat fără amețire (siguranță)
     // Amețit („Cârlig despicat”): fără atac, fără mișcare, vulnerabil.
     if (e.stun > 0) {
       e.stun -= dt;
@@ -77,12 +81,14 @@ export function updateEnemies(w: World, dt: number) {
       continue;
     }
     if (!w.hero.alive) continue;
-    if (e.kind === 'grunt') updateGrunt(w, e, dt);
+    if (e.variant) updateVariant(w, e, dt);
+    else if (e.kind === 'grunt') updateGrunt(w, e, dt);
     else if (e.kind === 'riveter') updateRiveter(w, e, dt);
   }
 }
 
 function moveToward(e: Enemy, dir: Vec, speed: number, dt: number) {
+  speed *= enemySpeedMul(e);
   e.vel = scale(dir, speed);
   e.pos.x += dir.x * speed * dt;
   e.pos.y += dir.y * speed * dt;

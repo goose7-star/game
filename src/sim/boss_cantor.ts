@@ -9,6 +9,7 @@ import { confineGeom } from './geom';
 import type { Enemy, Vec } from './types';
 import { damageHero, type World } from './world';
 import { scaleOf } from './dungeon/scale';
+import { enemySpeedMul } from './skills/common';
 import { addEcho, ECHO } from './dungeon/hazards';
 import { spawnVariant } from './dungeon/variants';
 
@@ -62,8 +63,7 @@ function endAttack(A: Record<string, number>) {
 }
 
 function moveToward(e: Enemy, dir: Vec, speed: number, dt: number) {
-  const slow = (e as unknown as { slowT?: number }).slowT;
-  const m = slow && slow > 0 ? 0.5 : 1;
+  const m = enemySpeedMul(e);
   e.pos.x += dir.x * speed * m * dt; e.pos.y += dir.y * speed * m * dt;
   e.vel = scale(dir, speed * m);
 }
