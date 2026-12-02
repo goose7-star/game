@@ -10,6 +10,10 @@ import type { Player, World } from '../sim/world';
 import { PAL, hex } from './palette';
 import { drawAnim, drawStatic, roomKindOf } from './arena';
 import { drawAltar, drawFurnace, drawGate, drawPillar, type JetView } from './props';
+import { HubView, drawBellShard } from './hub';
+import { MagicFx } from './magic';
+import { drawBellringer, drawCantor, drawConductor, drawCryptPillar, drawEcho } from './crypt';
+import { HUB, nearNpc, type NpcId } from '../sim/hub';
 import { drawBell, drawBoss, dummyRole, drawDummy, drawGrunt, drawHero, drawRiveter, sdir, type Pose } from './actors';
 
 export { PAL };
@@ -48,6 +52,7 @@ export class Renderer {
   private dashGhosts: { x: number; y: number; life: number; c: number }[] = [];
   private spearTrails = new Map<string, { x: number; y: number; life: number }[]>();
   private spearStates = new Map<string, string>();
+  private fireTrails = new Map<string, { x: number; y: number; life: number }[]>();
   private lastW: World | null = null;
   private bolts: BoltFx[] = [];
   private staticKey = '';
@@ -60,6 +65,12 @@ export class Renderer {
   private bellAlpha = 1;
   /** Bonus de zoom (pulsare scurtă la impact), citit de GameScene. */
   zoomPunch = 0;
+  private hub: HubView;
+  private magic: MagicFx;
+  private cryptSticky = false;
+  private kindNow = 'bell';
+  private exitK: number[] = [];
+  private hubPos = '';
 
   constructor(private scene: Phaser.Scene) {
     scene.cameras.main.setBackgroundColor(PAL.bg);
@@ -70,7 +81,19 @@ export class Renderer {
     };
     this.back = mk(0); this.anim = mk(0.5, true); this.ground = mk(1); this.actorsBack = mk(3);
     this.bellG = mk(4); this.actorsFront = mk(5); this.glow = mk(6, true); this.top = mk(7);
+    this.hub = new HubView(scene);
+    this.magic = new MagicFx(scene, {
+      sparks: (p, z, c, n, sp) => this.sparks(p, z, c, n, sp), ring: (p, r0, r1, l, c, w, z) => this.ring(p, r0, r1, l, c, w, z),
+      floatText: (p, t, c, sz, pop, lift) => this.floatText(p, t, c, sz, pop, lift), debris: (p, z, c, n, l) => this.debris(p, z, c, n, l),
+      shake: v => { this.shake = Math.max(this.shake, v); }, punch: v => { this.zoomPunch = Math.max(this.zoomPunch, v); },
+      flash: (r, g, b, ms) => this.scene.cameras.main.flash(ms, r, g, b, false),
+    });
   }
+
+  /** Id-ul NPC-ului din piață aflat sub un punct al lumii simulării (coordonatele din InputState.aim) sau null. Doar în piață. */
+  pickNpc(p: Vec): NpcId | null { return this.lastW?.phase === 'hub' ? this.hub.pickNpc(p) : null; }
+  /** Id-ul NPC-ului de sub un pixel al canvasului (camera scenei). Doar în piață. */
+  npcAtScreen(px: number, py: number): NpcId | null { return this.lastW?.phase === 'hub' ? this.hub.npcAtScreen(px, py) : null; }
 
   reset(_w: World) {
     this.lastW = _w; this.staticKey = ''; this.bolts = []; this.gateK = 0; this.obsAlpha.clear();
@@ -81,6 +104,7 @@ export class Renderer {
     this.sq.clear(); this.spawnT.clear(); this.lastSeen.clear();
     this.dashGhosts = [];
     this.shake = 0; this.zoomPunch = 0; this.bellSwing = 0; this.heroSqs.clear(); this.spearTrails.clear(); this.lastW = _w;
+    this.magic.reset(); this.hub.reset(); this.cryptSticky = false; this.exitK = [];
   }
 
   onResize() { /* Camera se recentrează în fiecare cadru. */ }
@@ -101,6 +125,12 @@ export class Renderer {
             this.sq.set(e.enemyId, 0.7);
             const sc = e.source === 'bolt' ? PAL.spearGlow : e.source === 'seal' ? PAL.ember : PAL.lavaCore;
             this.sparks(e.pos, z, sc, e.source === 'seal' ? 4 : 10, 240); if (e.source === 'bolt') this.sparks(e.pos, z, 0xffffff, 5, 300);
+            break;
+          }
+          if (e.source === 'nova' || e.source === 'storm') {
+            const ice = e.source === 'nova', c = ice ? '#bff4ff' : '#e3c6ff';
+            this.floatText(e.pos, String(e.amount), c, 20, 1.5); this.sq.set(e.enemyId, 0.7);
+            this.sparks(e.pos, z, ice ? PAL.ice : PAL.storm, 10, 240); this.sparks(e.pos, z, 0xffffff, 5, 300);
             break;
           }
           if (e.source === 'ember') { this.sparks(e.pos, z, 0xffb02e, 3, 90); break; }
@@ -270,6 +300,7 @@ export class Renderer {
           break;
         case 'roomEnter':
           this.staticKey = ''; this.floorFx = []; this.particles = []; this.rings = []; this.bolts = []; this.dying = []; this.gateK = 0; this.obsAlpha.clear();
+          this.cryptSticky = false; this.exitK = []; this.magic.reset(); if (e.roomId !== 'hub') this.hub.hide();
           this.scene.cameras.main.fadeIn(600, 10, 8, 7);
           break;
         case 'bellCrack': {
@@ -304,7 +335,12 @@ export class Renderer {
           this.floatText(pp, RUNE_NAME[e.rune] ?? 'Rună', '#ffd27a', 18, 1.5, 100);
           break;
         }
-        default: break; // evenimente necunoscute (adăugate de alți agenți) se ignoră elegant
+        case 'interact': {
+          const n = HUB.npcs.find(q => q.id === e.npc);
+          if (n) { this.ring(n.pos, 10, 110, 0.5, PAL.relic, 6, 4); this.ring(n.pos, 6, 70, 0.4, 0xffffff, 3, 4); this.sparks(n.pos, 20, PAL.relic, 18, 260); }
+          break;
+        }
+        default: this.magic.handle(e); break; // magiile noi / Cripta; evenimentele necunoscute se ignoră elegant
       }
     }
   }
@@ -382,10 +418,16 @@ export class Renderer {
 
     const dg = w.dungeon;
     const sh = w.geom.shape;
-    const key = `${dg?.roomId ?? ''}|${sh.type === 'circle' ? 'c' + sh.r : 'r' + sh.hw + 'x' + sh.hh}`;
+    const hubMode = w.phase === 'hub';
+    let kind = roomKindOf(w.geom, dg?.roomId, { hub: hubMode, dungeonId: dg?.id });
+    if (!hubMode && kind !== 'crypt' && w.enemies.some(e => e.variant === 'echo' || e.variant === 'clone' || e.variant === 'bellringer' || e.variant === 'cantor')) this.cryptSticky = true;
+    if (!hubMode && this.cryptSticky) kind = 'crypt';
+    this.kindNow = kind;
+    const key = `${kind}|${hubMode ? 'hub' : dg?.roomId ?? ''}|${sh.type === 'circle' ? 'c' + sh.r : 'r' + sh.hw + 'x' + sh.hh}`;
     if (key !== this.staticKey) {
       this.staticKey = key; this.back.clear();
-      drawStatic(this.back, w.geom, roomKindOf(w.geom, dg?.roomId));
+      drawStatic(this.back, w.geom, kind);
+      if (!hubMode) this.hub.hide();
     }
     const A = this.anim, g = this.ground, ab = this.actorsBack, af = this.actorsFront, gl = this.glow, t = this.top, bg = this.bellG;
     A.clear(); g.clear(); ab.clear(); af.clear(); gl.clear(); t.clear(); bg.clear();
@@ -410,7 +452,8 @@ export class Renderer {
         case 'shard': this.drawShard(g, gl, t, hz); break;
       }
     }
-    this.drawExpeditionGround(g, gl, t, w, lp);
+    this.magic.draw(w, g, gl, t, time, dt);
+    if (!hubMode) this.drawExpeditionGround(g, gl, t, w, lp);
     this.drawBolts(gl, t, dt);
     // Telegraph-uri: umplere pe sol + contur deasupra.
     for (const e of w.enemies) if (e.telegraph) this.drawTelegraph(g, gl, t, e.telegraph);
@@ -432,6 +475,7 @@ export class Renderer {
       const sqv = this.heroSqs.get(pl.id) ?? 0;
       const pose: Pose = { x: hs.x, y: hs.y, sx: 1 + 0.2 * sqv, sy: 1 - 0.2 * sqv, flash: hero.hurtFlash > 0, t: time, accent: ac, dead: !hero.alive };
       push(hs.y, gg => drawHero(gg, hero, pose, time, pl.spear.state === 'held'));
+      this.magic.heroOverlay(pl, hs, gl, t, time);
       if (hero.dashT > 0) this.dashGhosts.push({ x: hs.x, y: hs.y, life: 0.2, c: ac });
       if (!local) {
         // Numele și o mică bară de viață deasupra colegului.
@@ -467,34 +511,34 @@ export class Renderer {
         g.lineStyle(4, PAL.counter, 0.95); g.strokeEllipse(s.x, s.y, e.radius * 3.4, e.radius * 1.7);
       }
       push(s.y, gg => {
-        if (e.kind === 'dummy') drawDummy(gg, e, pose);
-        else if (e.kind === 'grunt') drawGrunt(gg, e, pose);
-        else if (e.kind === 'riveter') drawRiveter(gg, e, pose);
-        else drawBoss(gg, e, pose);
-        if (e.hp < e.maxHp && e.kind !== 'boss' && dummyRole(e) !== 'target') this.hpBar(gg, s.x, s.y - (e.kind === 'riveter' ? 84 : e.kind === 'dummy' ? (dummyRole(e) === 'valve' ? 82 : 104) : 46), e.hp / e.maxHp);
+        this.drawEnemy(gg, e, pose);
+        if (e.hp < e.maxHp && e.kind !== 'boss' && dummyRole(e) !== 'target') this.hpBar(gg, s.x, s.y - (e.variant === 'bellringer' ? 98 : e.variant === 'echo' ? 66 : e.kind === 'riveter' ? 84 : e.kind === 'dummy' ? (dummyRole(e) === 'valve' ? 82 : 104) : e.variant === 'elite' ? 66 : 46), e.hp / e.maxHp);
       });
-      this.enemyExtras(e, s, gl, t);
+      this.enemyExtras(e, s, gl, t, w);
+      this.magic.enemyOverlay(e, s, g, gl, t, time);
     }
     for (const d of this.dying) {
       d.t -= dt;
       const s = P(d.e.pos);
       const k = clamp(d.t / (d.e.kind === 'boss' ? 0.6 : 0.28), 0, 1);
       const pose: Pose = { x: s.x, y: s.y, sx: 1 + (1 - k) * 0.5, sy: Math.max(0.03, k), flash: k > 0.3, t: time };
-      push(s.y, gg => {
-        if (d.e.kind === 'dummy') drawDummy(gg, d.e, pose);
-        else if (d.e.kind === 'grunt') drawGrunt(gg, d.e, pose);
-        else if (d.e.kind === 'riveter') drawRiveter(gg, d.e, pose);
-        else drawBoss(gg, d.e, pose);
-      });
+      push(s.y, gg => this.drawEnemy(gg, d.e, pose));
     }
     this.dying = this.dying.filter(d => d.t > 0);
     this.pushProps(w, push, occluders, gl, dt);
+    if (hubMode) {
+      this.hub.collect(w.geom.obstacles, time, w.time, dt, occluders, push, gl);
+      const near = lp.hero.alive ? nearNpc(lp) : null;
+      this.hub.overlay(g, gl, t, time, near ? near.id : null);
+      this.hub.roadSigns(time);
+    }
+    this.magic.collect(w, push, gl, time);
     behind.sort((a, b) => a.y - b.y); front.sort((a, b) => a.y - b.y);
     for (const d of behind) d.fn();
 
     // Clopotul: devine semitransparent dacă ascunde ceva din spatele lui.
     const bellOb = w.geom.obstacles.find(o => o.kind === 'bell');
-    const R = bellOb ? bellOb.r : 0, H = R * 2.15;
+    const R = bellOb ? bellOb.r : 0, H = R * (hubMode ? 1.55 : 2.15);
     for (const p of w.projectiles) occluders.push(P(p.pos));
     for (const pl of w.players) if (pl.spear.state !== 'held') occluders.push(P(pl.spear.pos));
     for (const e of w.enemies) if (e.telegraph) {
@@ -504,7 +548,7 @@ export class Renderer {
     const hidden = occluders.some(o => o.y < 12 && o.y > -H - 30 && Math.abs(o.x) < R * 1.2);
     this.bellAlpha += ((hidden ? 0.3 : 1) - this.bellAlpha) * (1 - Math.exp(-12 * dt));
     bg.setAlpha(this.bellAlpha);
-    if (bellOb) drawBell(bg, time, this.bellSwing, 0, R);
+    if (bellOb) { if (hubMode) drawBellShard(bg, time, this.bellSwing, R); else drawBell(bg, time, this.bellSwing, 0, R); }
     // Siluetă punctată a clopotului când e semitransparent, ca reperul să rămână.
     if (bellOb && this.bellAlpha < 0.9) { gl.fillStyle(PAL.bronzeHot, 0.06); gl.fillEllipse(0, -H * 0.5, R * 1.8, H); }
     for (const d of front) d.fn();
@@ -545,6 +589,28 @@ export class Renderer {
     if (this.lastSeen.size > 80) for (const id of this.lastSeen.keys()) { if (!w.enemies.some(e => e.id === id)) { this.lastSeen.delete(id); if (this.lastSeen.size <= 40) break; } }
   }
 
+  private drawEnemy(gg: G, e: Enemy, pose: Pose) {
+    switch (e.variant) {
+      case 'echo': return drawEcho(gg, e, pose);
+      case 'clone': return drawEcho(gg, e, pose, true);
+      case 'bellringer': return drawBellringer(gg, e, pose);
+      case 'cantor': return drawCantor(gg, e, pose);
+      default: break;
+    }
+    if (e.kind === 'dummy') drawDummy(gg, e, pose);
+    else if (e.kind === 'grunt') {
+      if (e.variant === 'elite') {
+        // Elita: Zgură mai mare, cu coroană de țepi de bronz și crăpături aurii.
+        drawGrunt(gg, e, { ...pose, sx: pose.sx * 1.3, sy: pose.sy * 1.3 });
+        gg.save(); gg.translateCanvas(pose.x, pose.y); gg.scaleCanvas(pose.sx * 1.3, pose.sy * 1.3);
+        for (let i = -2; i <= 2; i++) { gg.fillStyle(0x0a0706, 1); gg.fillTriangle(i * 6 - 5, -30, i * 6 + 5, -30, i * 6, -42 - (2 - Math.abs(i)) * 3); gg.fillStyle(pose.flash ? 0xffffff : PAL.bronzeHot, 1); gg.fillTriangle(i * 6 - 3, -30, i * 6 + 3, -30, i * 6, -39 - (2 - Math.abs(i)) * 3); }
+        gg.restore();
+      } else drawGrunt(gg, e, pose);
+    }
+    else if (e.kind === 'riveter') drawRiveter(gg, e, pose);
+    else drawBoss(gg, e, pose);
+  }
+
   private pose(s: Vec, sqv: number, _x: boolean, flash: boolean): Pose {
     return { x: s.x, y: s.y, sx: 1 + 0.2 * sqv, sy: 1 - 0.2 * sqv, flash, t: this.time };
   }
@@ -555,8 +621,44 @@ export class Renderer {
   }
 
   /** Elemente peste inamici: stele la amețeală, etichetă la fereastra de contraatac. */
-  private enemyExtras(e: Enemy, s: Vec, gl: G, t: G) {
-    const top = e.kind === 'boss' ? 168 : e.kind === 'riveter' ? 84 : 50;
+  private enemyExtras(e: Enemy, s: Vec, gl: G, t: G, w: World) {
+    const top = e.variant === 'cantor' ? 190 : e.kind === 'boss' ? 168 : e.variant === 'bellringer' ? 100 : e.kind === 'riveter' ? 84 : e.variant === 'echo' ? 70 : 50;
+    const g = this.ground, tm = this.time;
+    if (e.variant === 'bellringer' && e.alive) {
+      // Raza de legare (punctată) și legăturile vizibile spre aliații protejați.
+      const R = e.guardRadius ?? 0;
+      if (R > 0) { g.lineStyle(2, PAL.candle, 0.3 + 0.1 * Math.sin(tm * 3)); this.dashedPoly(g, Array.from({ length: 36 }, (_, i) => ({ x: e.pos.x + Math.cos((i / 36) * Math.PI * 2) * R, y: e.pos.y + Math.sin((i / 36) * Math.PI * 2) * R })), 14, Math.floor(tm * 6)); gl.fillStyle(PAL.candle, 0.03); gl.fillEllipse(s.x, s.y, R * 2 * SQ2, R * SQ2); }
+    }
+    if (e.guardId !== undefined && e.alive) {
+      const rg = w.enemyById(e.guardId);
+      if (rg && rg.alive) {
+        const a = { x: s.x, y: s.y - 34 }, b = P(rg.pos), bb = { x: b.x, y: b.y - 70 };
+        const sag = 16, pts: Vec[] = [];
+        for (let i = 0; i <= 14; i++) { const f = i / 14; pts.push({ x: a.x + (bb.x - a.x) * f + Math.sin(tm * 3 + f * 6) * 2, y: a.y + (bb.y - a.y) * f + Math.sin(f * Math.PI) * sag }); }
+        t.lineStyle(6, 0x000000, 0.55); t.beginPath(); pts.forEach((p, i) => (i ? t.lineTo(p.x, p.y) : t.moveTo(p.x, p.y))); t.strokePath();
+        t.lineStyle(2.6, PAL.candle, 0.95); t.beginPath(); pts.forEach((p, i) => (i ? t.lineTo(p.x, p.y) : t.moveTo(p.x, p.y))); t.strokePath();
+        gl.lineStyle(10, PAL.candle, 0.18); gl.beginPath(); pts.forEach((p, i) => (i ? gl.lineTo(p.x, p.y) : gl.moveTo(p.x, p.y))); gl.strokePath();
+        for (let i = 2; i < 14; i += 4) { t.fillStyle(0xffffff, 0.9); t.fillCircle(pts[i].x, pts[i].y, 2.4); }
+        // Scutul protejatului: pictogramă deasupra capului.
+        const sy = s.y - top - 12 + Math.sin(tm * 3 + e.id) * 2;
+        t.fillStyle(0x000000, 0.9); t.fillRoundedRect(s.x - 9, sy - 11, 18, 21, 5); t.fillStyle(PAL.candle, 1); t.fillRoundedRect(s.x - 7, sy - 9, 14, 17, 4); t.fillStyle(0x0a2a14, 1); t.fillRect(s.x - 1, sy - 6, 2, 10); t.fillRect(s.x - 4, sy - 2, 8, 2);
+      }
+    }
+    if (e.variant === 'elite' && (e.aura ?? 0) > 0 && e.alive) {
+      const R = e.aura ?? 0, pu = 0.6 + 0.4 * Math.sin(tm * 4);
+      g.lineStyle(3, PAL.bronzeHot, 0.5 * pu); g.strokeEllipse(s.x, s.y, R * 2 * SQ2, R * SQ2); gl.fillStyle(PAL.bronzeHot, 0.07); gl.fillEllipse(s.x, s.y, R * 2 * SQ2, R * SQ2);
+    }
+    if (e.variant === 'cantor' && e.alive) {
+      // Glasul: arce concentrice (undă sonoră) care pleacă din gură spre direcția de privire.
+      const f = sdir(e.facing), act = e.state !== 'idle' && e.state !== 'stunned' ? 1 : 0.5;
+      for (let i = 0; i < 4; i++) {
+        const k = (tm * 0.9 + i / 4) % 1, r = 20 + k * 120;
+        t.lineStyle(3 * (1 - k) + 1, PAL.echo, 0.55 * (1 - k) * act); t.beginPath();
+        for (let j = -6; j <= 6; j++) { const a = Math.atan2(f.y, f.x) + j * 0.12; const x = s.x + f.x * 10 + Math.cos(a) * r, y = s.y - 112 + f.y * 5 + Math.sin(a) * r * 0.6; if (j === -6) t.moveTo(x, y); else t.lineTo(x, y); }
+        t.strokePath();
+        gl.lineStyle(8 * (1 - k), PAL.echoDeep, 0.2 * (1 - k) * act); gl.strokeEllipse(s.x, s.y - 112, r * 2, r * 1.2);
+      }
+    }
     if (e.stun > 0 || e.state === 'stunned') {
       for (let i = 0; i < 3; i++) {
         const a = this.time * 5 + (i * Math.PI * 2) / 3;
@@ -600,7 +702,8 @@ export class Renderer {
         l.setColor(hex(PAL.counter));
       }
     }
-    for (const [k, l] of this.labels) if (!want.has(k) && !(k[0] === 'n' && this.lastW?.players.some(q => 'n' + q.id === k && q.id !== this.localId()))) { l.destroy(); this.labels.delete(k); }
+    const exN = this.lastW?.phase !== 'hub' ? (this.lastW?.dungeon?.exits?.length ?? 0) : 0;
+    for (const [k, l] of this.labels) if (!want.has(k) && !(k[0] === 'n' && this.lastW?.players.some(q => 'n' + q.id === k && q.id !== this.localId())) && !(k[0] === 'x' && exN >= 2)) { l.destroy(); this.labels.delete(k); }
   }
 
   // -------------------------------------------------------------------------------------------------- efecte sol
@@ -779,15 +882,18 @@ export class Renderer {
   private pushProps(w: World, push: (y: number, fn: (gg: G) => void) => void, occluders: Vec[], gl: G, dt: number) {
     const dg = w.dungeon, tm = this.time;
     const g = this.ground;
+    const hubMode = w.phase === 'hub', crypt = this.kindNow === 'crypt';
+    if (hubMode) return;
     w.geom.obstacles.forEach((ob, idx) => {
       if (ob.kind === 'bell') return;
       const s = P(ob.pos), hw = ob.r * SQ2;
-      const hgt = ob.kind === 'pillar' ? Math.max(26, Math.min(150, ob.r * 4.2)) : 120;
+      const hgt = ob.kind === 'pillar' ? Math.max(26, Math.min(150, ob.r * 4.2)) : ob.kind === 'conductor' ? 160 : 120;
       const hid = occluders.some(q => Math.abs(q.x - s.x) < hw + 12 && q.y < s.y - 4 && q.y > s.y - hgt - 20);
       const prev = this.obsAlpha.get(idx) ?? 1, al = prev + ((hid ? 0.35 : 1) - prev) * (1 - Math.exp(-12 * dt));
       this.obsAlpha.set(idx, al);
       push(s.y, gg => {
-        if (ob.kind === 'pillar') drawPillar(gg, s.x, s.y, ob.r, al);
+        if (ob.kind === 'pillar') { if (crypt) drawCryptPillar(gg, s.x, s.y, ob.r, al, tm); else drawPillar(gg, s.x, s.y, ob.r, al); }
+        else if (ob.kind === 'conductor') drawConductor(gg, gl, s.x, s.y, ob.r, tm, Math.max(this.magic.conductorHeat / 1.2, w.hazards.some(h => h.kind === 'storm') ? 0.6 : 0));
         else if (ob.kind === 'furnace') {
           const jz = w.hazards.find(h => h.kind === 'firejet' && Math.hypot(h.origin.x - (ob.pos.x + h.dir.x * ob.r), h.origin.y - (ob.pos.y + h.dir.y * ob.r)) < 14) as Extract<Hazard, { kind: 'firejet' }> | undefined;
           let jv: JetView | null = null;
@@ -796,7 +902,25 @@ export class Renderer {
         } else if (ob.kind === 'altar') drawAltar(gg, gl, s.x, s.y, ob.r, tm, dg?.altar?.chosen[this.localId(w) ?? ''] ? 1 : 0);
       });
     });
-    if (dg && dg.gatePos) {
+    const exits = dg?.exits ?? [];
+    if (dg && exits.length >= 2) {
+      const LAB: Record<string, string> = { elite: 'Elita: luptă grea', challenge: 'Provocarea: poziționare' };
+      exits.forEach((ex, i) => {
+        const xs = ex as { pos: Vec; radius: number; open: boolean; kind?: string; label?: string; name?: string };
+        const sp = P(xs.pos), r = xs.radius, open = xs.open;
+        this.exitK[i] = (this.exitK[i] ?? 0) + ((open ? 1 : 0) - (this.exitK[i] ?? 0)) * (1 - Math.exp(-5 * dt));
+        const pu = 0.6 + 0.4 * Math.sin(tm * 4), rx = r * 2 * SQ2, ry = r * SQ2, col = i === 0 ? PAL.bronzeHot : PAL.spearGlow;
+        g.fillStyle(col, open ? 0.1 + 0.06 * pu : 0.05); g.fillEllipse(sp.x, sp.y, rx, ry);
+        g.lineStyle(3, col, open ? 0.9 : 0.4); g.strokeEllipse(sp.x, sp.y, rx, ry);
+        if (open) { gl.lineStyle(10, col, 0.18 * pu); gl.strokeEllipse(sp.x, sp.y, rx, ry); }
+        const name = xs.label ?? xs.name ?? LAB[xs.kind ?? (i === 0 ? 'elite' : 'challenge')] ?? 'Poarta ' + (i + 1);
+        const k = 'x' + i; let lb = this.labels.get(k);
+        if (!lb) { lb = this.scene.add.text(0, 0, name, { fontFamily: 'Georgia, serif', fontSize: '15px', color: hex(col), stroke: '#0a0706', strokeThickness: 5, fontStyle: 'bold' }).setOrigin(0.5).setDepth(9); this.labels.set(k, lb); }
+        lb.setText(name).setPosition(sp.x, sp.y - 160).setAlpha(open ? 1 : 0.65);
+        const v = { open, k: this.exitK[i], hold: 0, inGate: 0, needed: 0, radius: r };
+        push(sp.y - 6, gg => drawGate(gg, gl, sp.x, sp.y, v, tm));
+      });
+    } else if (dg && dg.gatePos) {
       const gp = dg.gatePos, s = P(gp), r = dg.gateZoneRadius;
       this.gateK += ((dg.gateOpen ? 1 : 0) - this.gateK) * (1 - Math.exp(-5 * dt));
       const open = dg.gateOpen, pu = 0.6 + 0.4 * Math.sin(tm * 4), rx = r * 2 * SQ2, ry = r * SQ2;
@@ -968,7 +1092,8 @@ export class Renderer {
     const hand = { x: hs.x, y: hs.y - 26 };
     const mod = pl.mod;
     // Contur și strălucire — culoarea de accent a jucătorului (cyan = local).
-    const glowCol = mod === 'ember_chain' && sp.state === 'returning' ? PAL.ember : ac;
+    const ign = !!sp.ignited && sp.state !== 'held';
+    const glowCol = (mod === 'ember_chain' && sp.state === 'returning') || ign ? PAL.ember : ac;
     const trail = this.spearTrails.get(pl.id) ?? [];
     const prevState = this.spearStates.get(pl.id);
     this.spearStates.set(pl.id, sp.state);
@@ -1034,6 +1159,24 @@ export class Renderer {
       this.spearShape(g, gl, t, ss.x - mv.x * 26, ss.y - z - mv.y * 13, ss.x + mv.x * 22, ss.y - z + mv.y * 11, mv, glowCol, mod, false);
     }
 
+    // Suliță aprinsă (ember_return): flacără pe vârf și pe traseu — cald, distinct de cyan.
+    const fire = this.fireTrails.get(pl.id) ?? [];
+    if (ign) fire.push({ x: ss.x, y: ss.y - z, life: 0.6 });
+    for (const f of fire) f.life -= dt;
+    const fl2 = fire.filter(f => f.life > 0); this.fireTrails.set(pl.id, fl2);
+    for (const f of fl2) {
+      const k = f.life / 0.6, hh = 10 + 26 * k;
+      g.fillStyle(0x1a0a02, 0.3 * k); g.fillEllipse(f.x, f.y + z, 30, 13);
+      gl.fillStyle(0xff7a1a, 0.3 * k); gl.fillCircle(f.x, f.y, 14 * k + 4);
+      t.fillStyle(0xff7a1a, 0.85 * k); t.fillTriangle(f.x - 6 * k - 2, f.y, f.x + 6 * k + 2, f.y, f.x + Math.sin(f.x * 0.3 + this.time * 20) * 3, f.y - hh);
+      t.fillStyle(0xfff0a0, 0.9 * k); t.fillTriangle(f.x - 3 * k, f.y, f.x + 3 * k, f.y, f.x, f.y - hh * 0.6);
+    }
+    if (ign) {
+      const fl = 0.7 + 0.3 * Math.sin(this.time * 26);
+      gl.fillStyle(0xff7a1a, 0.5 * fl); gl.fillCircle(ss.x, ss.y - z, 30); gl.fillStyle(0xfff0a0, 0.4 * fl); gl.fillCircle(ss.x, ss.y - z, 14);
+      for (let i = 0; i < 4; i++) { const o = (i - 1.5) * 6; t.fillStyle(i % 2 ? PAL.ember : 0xff7a1a, 0.95); t.fillTriangle(ss.x + o - 5, ss.y - z - 4, ss.x + o + 5, ss.y - z - 4, ss.x + o, ss.y - z - 24 - 14 * Math.abs(Math.sin(this.time * 18 + i))); }
+      if (Math.random() < 0.9) this.particles.push(this.mkP(sp.pos, 18, (Math.random() - 0.5) * 70, (Math.random() - 0.5) * 70, 60 + Math.random() * 90, 0.55, Math.random() < 0.5 ? PAL.ember : 0xff7a1a, 3.2, 'spark', 220));
+    }
     // Efecte specifice rechemării.
     if (sp.state === 'returning') {
       if (mod === 'ember_chain') {
@@ -1140,8 +1283,8 @@ export class Renderer {
     for (const m of this.motes) {
       m.y -= m.v * dt; m.x += Math.sin(this.time * 0.9 + m.s) * 8 * dt;
       if (m.y < v.y - 20 || m.x < v.x - 40 || m.x > v.right + 40) { m.x = v.x + Math.random() * v.width; m.y = v.bottom + 10; }
-      const a = 0.3 + 0.3 * Math.sin(this.time * 3 + m.s);
-      gl.fillStyle(0xffa23a, a); gl.fillCircle(m.x, m.y, 1.6);
+      const a = 0.3 + 0.3 * Math.sin(this.time * 3 + m.s), cold = this.kindNow === 'crypt';
+      gl.fillStyle(cold ? (m.s > 3 ? PAL.candle : 0xaab4ff) : 0xffa23a, cold ? a * 0.8 : a); gl.fillCircle(m.x, m.y, cold ? 1.4 : 1.6);
     }
   }
 }

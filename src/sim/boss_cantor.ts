@@ -14,7 +14,7 @@ import { addEcho, ECHO } from './dungeon/hazards';
 import { spawnVariant } from './dungeon/variants';
 
 export const CANTOR = {
-  hp: 4200, radius: 40, speed: 85, spawnTime: 1.4, approachMax: 2.6, noteRange: 400,
+  hp: 7500, radius: 40, speed: 85, spawnTime: 1.4, approachMax: 2.6, noteRange: 400,
   noteWindup: 1.0, noteTrack: 0.55, noteLength: 560, noteWidth: 74, noteDamage: 26, noteRecover: 1.6,
   chordWarn: 1.1, chordRadius: 66, chordDamage: 20, chordRing: 3, chordRingR: 135, chordRecover: 1.9,
   cryWindup: 1.3, cryRadius: 190, cryDamage: 18, cryStun: 2.6,

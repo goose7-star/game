@@ -52,14 +52,14 @@ export default async function progressTests(check: Check) {
     await svc.unequip('talisman');
     await svc.setPrefs({ target: 'ranged' });
     check('Node: botPrefs schimbate în refugiu se aplică imediat jucătorului din partidă', m.world.player(A.pid)!.botPrefs.target === 'ranged');
-    check('Node: echipamentul scos nu schimbă expediția în curs', m.world.player(A.pid)!.loadout.gear.sealDurationMul === tal.stats.sealDurationMul);
+    check('Node: echipamentul scos în timpul expediției se aplică LIVE (applyLoadout)', m.world.player(A.pid)!.loadout.gear.sealDurationMul === 1 && m.world.player(A.pid)!.loadout.gear.maxHpBonus === ring.stats.maxHpBonus!);
     A.restart(); run(server, [A], 2);
     const pl2 = m.world.player(A.pid)!;
     check('Node: la expediția următoare loadout-ul e cel nou', pl2.loadout.gear.sealDurationMul === 1 && pl2.hero.maxHp === 100 + ring.stats.maxHpBonus! && pl2.botPrefs.target === 'ranged', `seal×${pl2.loadout.gear.sealDurationMul}`);
     A.close(); svc.close();
   }
 
-  // ───────── 2. Node: recompensă o singură dată (restart dublu, reconectare, reîncărcare) + ciclul pradă → echipare → expediție ─────────
+  // ───────── 2. Node: recompensă o singură dată (restart dublu, reconectare, reîncărcare) + ciclul pradă → alegere → echipare → expediție ─────────
   {
     const store = new MemoryProfileStore();
     const server = new GameServer({ seed: () => 7, profiles: store });
@@ -74,31 +74,38 @@ export default async function progressTests(check: Check) {
     run(server, [A, B], 3);
     const pA = store.get('rw-A')!, pB = store.get('rw-B')!;
     const idA = `${A.code}:0:rw-A`;
-    check('Node: victorie → fiecare jucător primește recompensa lui (id cod:gen:charId)', pA.claimed.includes(idA) && pB.claimed.includes(`${A.code}:0:rw-B`) && pA.xp + pA.level > 1 && pA.inventory.length >= 1 && pB.inventory.length >= 1,
-      `A: nivel ${pA.level}, ${pA.inventory.length} obiecte; B: nivel ${pB.level}, ${pB.inventory.length} obiecte`);
-    check('Node: loot personal, neamestecat (id-uri diferite)', pA.inventory.every(i => i.id.includes('rw-A')) && pB.inventory.every(i => i.id.includes('rw-B')));
-    check('Node: notificarea ajunge o dată, applied=true', nA.length === 1 && nA[0].applied && nB.length === 1 && nB[0].applied, `${nA.length}/${nB.length}`);
+    check('Node: victorie → fiecare jucător primește recompensa lui (id cod:gen:charId)', pA.claimed.includes(idA) && pB.claimed.includes(`${A.code}:0:rw-B`) && pA.xp + pA.level > 1 && pA.choices.length === 1 && pB.choices.length === 1 && pA.bronze > 0,
+      `A: nivel ${pA.level}, ${pA.choices.length} alegere, ${pA.bronze} bronz`);
+    check('Node: prima victorie → deblocări salvate (Nova, Cripta, Veteran, ramificația)', pA.unlocks.nova && pA.unlocks.crypt && pA.unlocks.veteran.foundry && pA.unlocks.branch.foundry && pB.unlocks.nova);
+    check('Node: alegerile personale, neamestecate (id-uri diferite)', pA.choices[0].id.includes('rw-A') && pB.choices[0].id.includes('rw-B') && pA.choices[0].id !== pB.choices[0].id);
+    check('Node: notificarea ajunge o dată, applied=true, cu bronz și indicatori', nA.length === 1 && nA[0].applied && nB.length === 1 && nB[0].applied && nA[0].reward.bronze > 0 && Array.isArray(nA[0].reward.indicators) && nA[0].reward.run.dungeonId === 'foundry', `${nA.length}/${nB.length}`);
     // Restart dublu (ambii apasă) → o singură generație nouă, recompensa nu se repetă.
     A.restart(); B.restart();
     run(server, [A, B], 3);
     check('Node: restart dublu → o singură expediție nouă', m.gen === 1, `gen=${m.gen}`);
     server.settle(m); // apel repetat pentru o expediție neterminată / deja decontată: fără efect
     const pA2 = store.get('rw-A')!;
-    check('Node: recompensa nu se aplică a doua oară după restart', pA2.xp === pA.xp && pA2.level === pA.level && pA2.inventory.length === pA.inventory.length && pA2.claimed.length === pA.claimed.length);
-    // Ciclul: pradă → refugiu → echipare → expediție nouă cu noul loadout (efect în Player).
-    const tal = pA2.inventory.find(i => i.slot === 'talisman')!;
-    await sA.unequip('talisman');
+    check('Node: recompensa nu se aplică a doua oară după restart', pA2.xp === pA.xp && pA2.level === pA.level && pA2.bronze === pA.bronze && pA2.claimed.length === pA.claimed.length);
+    // Ciclul: alegere → echipare (live, în expediția curentă) → efectul e în Player.
+    const ch = pA2.choices[0];
+    const opt = ch.options[1];
+    const c1 = await sA.claimChoice(ch.id, opt.id);
+    const c2 = await sA.claimChoice(ch.id, opt.id);
+    check('Node: claimChoice idempotent (a doua cerere nu dublează piesa)', c1.applied && !c2.applied && !c2.error && sA.profile!.inventory.filter(i => i.id === opt.id).length === 1);
+    const c3 = await sA.claimChoice(ch.id, ch.options[0].id);
+    check('Node: după alegere, cealaltă opțiune e refuzată de server', !c3.applied && !!c3.error && sA.profile!.inventory.length === 1);
+    const piece = sA.profile!.inventory[0];
+    const eff = piece.stats.effects![0];
+    const live0 = m.world.player(A.pid)!.loadout.gear.effects.length;
+    await sA.equip(piece.id);
+    const lg = m.world.player(A.pid)!.loadout.gear;
+    check('Node: echipat în timpul expediției → efect LIVE în Player (w.applyLoadout)', live0 === 0 && lg.effects.includes(eff) && m.world.hasEffect(m.world.player(A.pid)!, eff), `${piece.name}: ${lg.effects.join()}`);
+    check('Node: loadout-ul colegului nu se schimbă (per jucător)', m.world.player(B.pid)!.loadout.gear.effects.length === 0);
     A.debug('skipTo', 'victory'); run(server, [A, B], 3);
-    // (prada nouă se poate echipa automat în slotul golit — regula applyReward; comparăm cu profilul salvat la restart)
-    const exp = gearStats(store.get('rw-A')!);
     A.restart(); run(server, [A, B], 3);
-    check('Node: echipamentul schimbat în refugiu = loadout-ul expediției următoare', JSON.stringify(m.world.player(A.pid)!.loadout.gear) === JSON.stringify(exp), JSON.stringify(exp));
-    await sA.unequip('talisman');
-    await sA.equip(tal.id);
-    A.debug('skipTo', 'victory'); run(server, [A, B], 3);
-    A.restart(); run(server, [A, B], 3);
-    const g = m.world.player(A.pid)!.loadout.gear;
-    check('Node: talismanul echipat în refugiu e activ în expediția următoare', (tal.stats.sealDurationMul ? g.sealDurationMul === tal.stats.sealDurationMul : g.boltCdMul === tal.stats.boltCdMul), `${tal.name}: seal×${g.sealDurationMul} bolt×${g.boltCdMul}`);
+    check('Node: și în expediția următoare piesa e activă', m.world.player(A.pid)!.loadout.gear.effects.includes(eff));
+    await sA.unequip(piece.slot);
+    check('Node: piesa scoasă se aplică live (efect dispărut)', m.world.player(A.pid)!.loadout.gear.effects.length === 0);
     // Reconectare în ecranul de victorie: notificarea vine cu applied=false, profilul nu se schimbă.
     A.debug('skipTo', 'victory'); run(server, [A, B], 3);
     const before = store.get('rw-B')!;
@@ -110,7 +117,7 @@ export default async function progressTests(check: Check) {
     run(server, [A, B2], 3); await flush();
     const after = store.get('rw-B')!;
     check('Node: reconectare/reîncărcare după victorie → recompensa retrimisă cu applied=false, profil neschimbat',
-      nB2.length === 1 && !nB2[0].applied && after.xp === before.xp && after.level === before.level && after.inventory.length === before.inventory.length,
+      nB2.length === 1 && !nB2[0].applied && after.xp === before.xp && after.level === before.level && after.inventory.length === before.inventory.length && after.bronze === before.bronze,
       `notificări ${nB2.length}, applied=${nB2[0]?.applied}`);
     A.close(); B2.close(); sA.close(); sB.close(); sB2.close();
   }
@@ -142,6 +149,7 @@ export default async function progressTests(check: Check) {
       const A2 = await Session.open({ mode: 'create', name: 'Flavius', charId: 'pz-A', server, profile: sA });
       const B2 = await Session.open({ mode: 'join', code: A2.code, name: 'Coleg', charId: 'pz-B', server, profile: sB });
       run(server, [A2, B2], 3);
+      A2.startExpedition('foundry', 'normal'); run(server, [A2, B2], 3); // din piață pe poartă: expediția în curs
       const r0 = await sA.reborn('explosive_seal', 'rq-1');
       check('Node: reborn refuzat în timpul unei expediții', !r0.applied && /expediții/.test(r0.error ?? '') && sA.profile!.rebirths === 0, r0.error);
       A2.debug('skipTo', 'victory'); run(server, [A2, B2], 3);
@@ -204,7 +212,7 @@ export default async function progressTests(check: Check) {
       const rewardsA = A.msgs.filter(x => x.t === 'reward').length;
       check('Serie de 3 cu doi boți auto_dungeon: se oprește EXACT după a 3-a', m.series.ended === 'completed' && victories.join() === '0,1,2' && genEnd === 2 && m.gen === 2 && m.world.over && A.series?.index === 3,
         `victorii la gen ${victories.join(',')}, ended=${m.series.ended}, gen=${m.gen}, ${(ticks / 30 / 60).toFixed(1)} min simulate`);
-      check('Serie: 3 recompense, câte una per expediție', rewardsA === 3 && server.profiles!.get('sr-A')!.claimed.length === 3, `${rewardsA}`);
+      check('Serie: 3 recompense, câte una per expediție', rewardsA === 3 && server.profiles!.get('sr-A')!.claimed.filter(c => !c.startsWith('first:')).length === 3, `${rewardsA}`);
       check('Serie: modul auto_dungeon se păstrează între expediții', m.world.players.every(p => p.mode === 'auto_dungeon'));
     }
     {
@@ -282,18 +290,25 @@ export default async function progressTests(check: Check) {
     const hp = H.svc.profile!, gp = G.svc.profile!;
     check('Room: după victorie gazda și invitatul primesc fiecare recompensa, o singură dată', hp.claimed.length === 1 && gp.claimed.length === 1 && H.n.length === 1 && G.n.length === 1 && H.n[0].applied && G.n[0].applied,
       `gazda: ${hp.claimed.join()} (${H.n.length} notificări); invitat: ${gp.claimed.join()} (${G.n.length})`);
-    check('Room: loot personal, neamestecat', hp.inventory.length >= 1 && gp.inventory.length >= 1 && hp.inventory.every(i => i.id.includes(hp.charId)) && gp.inventory.every(i => i.id.includes(gp.charId)));
-    // Ciclul: invitatul își scoate talismanul în refugiu, apoi expediția următoare (pornită din ecranul de victorie).
-    const gtal = gp.inventory.find(i => i.slot === 'talisman')!;
+    check('Room: alegeri personale, neamestecate; deblocări salvate la fiecare', hp.choices.length === 1 && gp.choices.length === 1 && hp.choices[0].id.includes(hp.charId) && gp.choices[0].id.includes(gp.charId) && hp.unlocks.nova && gp.unlocks.crypt);
+    // Ciclul: invitatul alege piesa, o echipează în timpul expediției (aplicare live prin rezumat), apoi expediția următoare.
     const gpid = guest.pid;
-    check('Room: talismanul primit e echipat automat, dar intră abia în expediția următoare', m.world.player(gpid)!.loadout.gear.sealDurationMul === 1 && m.world.player(gpid)!.loadout.gear.boltCdMul === 1);
+    const gopt = gp.choices[0].options[1];
+    await G.svc.claimChoice(gp.choices[0].id, gopt.id);
+    await G.svc.claimChoice(gp.choices[0].id, gopt.id); // dublu clic: o singură piesă
+    const gpiece = G.svc.profile!.inventory.filter(i => i.id === gopt.id);
+    check('Room: claimChoice idempotent și în db-ul clientului', gpiece.length === 1 && G.svc.profile!.inventory.length === 1);
+    const geff = gpiece[0].stats.effects![0];
+    check('Room: piesa aleasă nu e activă până n-o echipezi', !m.world.player(gpid)!.loadout.gear.effects.includes(geff));
+    await G.svc.equip(gpiece[0].id);
+    await pump([host, guest], 300);
+    check('Room: echipată în timpul expediției → efectul LIVE în Player-ul invitatului (nu al gazdei)', m.world.player(gpid)!.loadout.gear.effects.includes(geff) && m.world.player(host.pid)!.loadout.gear.effects.length === 0);
     guest.restart();
     await waitFor([host, guest], () => m.gen === 1);
     await pump([host, guest], 200);
     const lg = hs.matches.get(host.code)!.world.player(gpid)!.loadout.gear;
-    check('Room: expediția următoare pornește cu noul loadout al invitatului (rezumat trimis gazdei)', (gtal.stats.sealDurationMul ? lg.sealDurationMul === gtal.stats.sealDurationMul : lg.boltCdMul === gtal.stats.boltCdMul),
-      `${gtal.name}: seal×${lg.sealDurationMul} bolt×${lg.boltCdMul}`);
-    await G.svc.unequip('talisman');
+    check('Room: expediția următoare pornește cu noul loadout al invitatului (rezumat trimis gazdei)', lg.effects.includes(geff), `${gpiece[0].name}: ${lg.effects.join()}`);
+    await G.svc.unequip(gpiece[0].slot);
     await pump([host, guest], 400);
     host.debug('skipTo', 'victory');
     await waitFor([host, guest], () => G.svc.profile!.claimed.length === 2);
@@ -352,19 +367,19 @@ export default async function progressTests(check: Check) {
       H.debug('skipTo', 'victory'); run(server, [H, G], 3); await flush();
       check('Node: gazda și invitatul primesc recompensa o singură dată', nH.length === 1 && nG.length === 1 && sH.profile!.claimed.length === 1 && sG.profile!.claimed.length === 1);
       const code = H.code;
-      const hInv = sH.profile!.inventory.map(i => i.id).join(), gInv = sG.profile!.inventory.map(i => i.id).join();
+      const hInv = sH.profile!.choices.map(i => i.id).join(), gInv = sG.profile!.choices.map(i => i.id).join();
       H.close(); G.close(); sH.close(); sG.close(); server.stop();
       store = new FileProfileStore(dir);
       server = new GameServer({ seed: () => 9, profiles: store });
       sH = serverSvc(server); sG = serverSvc(server);
       const pH = await sH.load('nd-H', 'Gazda'), pG = await sG.load('nd-G', 'Oaspete');
-      check('Node: după repornire fiecare își regăsește personajul și lootul propriu', pH.inventory.map(i => i.id).join() === hInv && pG.inventory.map(i => i.id).join() === gInv && hInv !== gInv);
+      check('Node: după repornire fiecare își regăsește personajul și lootul propriu', pH.choices.map(i => i.id).join() === hInv && pG.choices.map(i => i.id).join() === gInv && hInv !== gInv && hInv.includes('nd-H'));
       // Aceeași partidă/generație decontată din nou (cod reutilizat) → nu se reaplică.
       const m = server.createMatch(code);
       const H2 = await Session.open({ mode: 'join', code: m.code, name: 'Gazda', charId: 'nd-H', server, profile: sH });
       run(server, [H2], 2);
       H2.debug('skipTo', 'victory'); run(server, [H2], 3); await flush();
-      check('Node: aceeași recompensă (același id) nu se reaplică nici după repornire', m.code === code && sH.profile!.claimed.length === 1 && sH.profile!.inventory.map(i => i.id).join() === hInv);
+      check('Node: aceeași recompensă (același id) nu se reaplică nici după repornire', m.code === code && sH.profile!.claimed.length === 1 && sH.profile!.choices.map(i => i.id).join() === hInv);
       H2.close(); sH.close(); sG.close();
     } finally { rmSync(dir, { recursive: true, force: true }); }
   }

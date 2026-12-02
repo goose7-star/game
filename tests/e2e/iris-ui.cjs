@@ -3,17 +3,13 @@ const { chromium } = require('playwright');
 const { spawn } = require('child_process');
 const PORT = 5201, OUT = __dirname + '/shots/';
 (async () => {
-  const vite = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { cwd: __dirname + '/../..', stdio: 'ignore' });
+  const vite = spawn('npx', ['vite', '--config', process.env.VITE_TEST_CONFIG || 'vite.config.ts', '--port', String(PORT), '--strictPort'], { cwd: __dirname + '/../..', stdio: 'ignore' });
   await new Promise(r => setTimeout(r, 3500));
   const b = await chromium.launch();
   const page = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
   const errs = []; page.on('pageerror', e => errs.push(e.message)); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
   await page.goto(`http://localhost:${PORT}/`); await page.waitForTimeout(1500);
-  await page.click('#b-start'); await page.waitForSelector('#lb-solo', { state: 'visible' });
-  await page.click('#lb-solo'); await page.waitForTimeout(1500);
-  const enter = page.locator('#lb-enter'); if (await enter.count()) await enter.click().catch(() => {});
-  await page.evaluate(() => window.__game.debug.skipTo('bell')); await page.waitForTimeout(2500);
-
+  await page.evaluate(async () => { const { World } = await import('/src/sim/world.ts'); window.__W = new World(7); });
   await page.evaluate(async () => {
     const { Windows } = await import('/src/ui/windows.ts');
     const { Hud } = await import('/src/ui/hud.ts');
@@ -75,7 +71,7 @@ const PORT = 5201, OUT = __dirname + '/shots/';
   const jc = sel => page.evaluate(q => { const e = document.querySelector(q); if (!e) throw new Error('lipsește ' + q); e.click(); }, sel);
   // Personaj: ținem selectat inelul de conductor (inactiv până la nivelul 6) față de inelul de jar purtat.
   await page.keyboard.press('KeyC'); await page.waitForTimeout(300); console.log('open', await page.evaluate(() => [window.__w.isOpen, document.querySelector('#wnd').style.display, document.querySelector('#wnd').innerHTML.slice(0,300)]));
-  await jc('#wnd [data-inv=c]'); await shot('personaj');
+  await jc('#wnd [data-inv=c]'); await shot('personaj'); console.log(await page.evaluate(() => document.querySelector('#wnd .col:last-child').innerText.slice(0,400)));
   await jc('#wnd [data-a=sell]'); await shot('personaj-vanzare-rar'); console.log(await page.evaluate(() => [window.__w.sellConfirm, document.querySelectorAll('#wnd .confirm').length, document.querySelector('#wnd .wf').textContent]));
   await jc('#wnd [data-a=sellno]'); await jc('#wnd [data-a=close]');
   await page.evaluate(() => window.__w.open('smith')); await jc('#wnd [data-shop=s3]'); await shot('fierarie');
@@ -97,12 +93,14 @@ const PORT = 5201, OUT = __dirname + '/shots/';
 
   // HUD în luptă cu magii echipate: Furtună pe Q, Nova pe E, efecte active, Suprasarcină, Fulger pregătit.
   await page.evaluate(() => {
-    const w = window.__game.world; const lp = w.players[0];
+    const w = window.__W; const lp = w.players[0];
     lp.skills = { q: 'storm', e: 'bolt' }; lp.unlockedSkills = ['bolt', 'seal', 'nova', 'storm'];
     lp.evolutions = { bolt: 'overcharge', storm: 'storm_eye' }; lp.runes = ['chain_bolt', 'overcharge'];
     lp.loadout.permanentRunes = ['chain_bolt']; lp.loadout.gear = { ...lp.loadout.gear, effects: ['charged_return', 'ember_return'] };
     lp.hero.stormCd = 6; lp.hero.stormCdMax = 14; lp.hero.boltCd = 0;
-    lp.fx = { overcharge: 2, primedBolt: true, spearIgnited: true, stormCenter: true };
+    lp.hero.boltPrimed = true; lp.spear.ignited = true; lp.hero.boltCd = 0;
+    w.hazards.push({ kind: 'storm', center: {x:0,y:0}, rods: [{x:0,y:0},{x:1,y:1},{x:2,y:2}], t: 0, delay: 1, stage: 'charge', edge: 0, spearOwner: lp.id, owner: lp.id, spearReady: true, dmgMul: 1 });
+    const e = w.spawnEnemy('grunt', {x:100,y:100}); e.ai.charge = 2;
     lp.mode = 'auto_dungeon'; lp.botStatus = 'Evită unda';
     window.__tick = setInterval(() => window.__hud.update(w, []), 100);
   });
@@ -112,7 +110,7 @@ const PORT = 5201, OUT = __dirname + '/shots/';
   await page.evaluate(async () => {
     clearInterval(window.__tick);
     const { HUB } = await import('/src/sim/hub.ts');
-    const w = window.__game.world, lp = w.players[0];
+    const w = window.__W, lp = w.players[0];
     const fw = Object.create(w, { phase: { value: 'hub' } });
     lp.mode = 'manual'; lp.botStatus = '';
     lp.hero.pos = { x: HUB.npcs[0].pos.x + 20, y: HUB.npcs[0].pos.y };
@@ -124,7 +122,7 @@ const PORT = 5201, OUT = __dirname + '/shots/';
 
   // Ecran final: build + alegere 1-din-2.
   await page.evaluate(() => {
-    const w = window.__game.world; const lp = w.players[0];
+    const w = window.__W; const lp = w.players[0];
     lp.build = { spearIgnite: 7, stormCenter: 3, overchargeBurst: 2, frozen: 5, primedBolt: 4, bindingPulse: 1 };
     const it = (id, name, slot, rarity, lv, stats, effect) => ({ id, base: id, name, slot, rarity, levelReq: lv, desc: '', stats, effect });
     window.__setP({ ...window.__be.view(), equipped: { helm: 'a', ring: 'b', weapon: 'e', talisman: 'd' }, pendingChoice: { id: 'ch1', title: 'Prada Turnătorului: alege o piesă', options: [it('n1', 'Inel de conductor', 'ring', 'rar', 3, { spellDamageMul: 1.15 }, 'charged_return'), it('n2', 'Cizme de turnător', 'boots', 'rar', 2, { moveSpeedMul: 1.1, armor: 0.05 })] } });

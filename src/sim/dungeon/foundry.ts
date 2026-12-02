@@ -91,6 +91,22 @@ const furnaces: RoomDef = {
     jet(furnaceSide.x, furnaceSide.y, -1, 0, 1000, 1.0),
   ],
   relic: { x: 560, y: -250 },
+  // Ramificația (doar după prima victorie): două ieșiri în loc de una. Nord = „stânga” (mergi spre est), sud = „dreapta”.
+  branch: {
+    gates: [
+      { kind: 'elite', pos: { x: 640, y: -230 }, radius: 70, label: 'Elită — echipament' },
+      { kind: 'challenge', pos: { x: 640, y: 90 }, radius: 70, label: 'Provocare de poziționare — recompensă magică' },
+    ],
+    nav: nodes(
+      { id: 'start', pos: { x: -620, y: 60 }, tag: 'start', next: ['v1'] },
+      { id: 'v1', pos: { x: -270, y: 80 }, tag: 'valve', next: ['v2'] },
+      { id: 'v2', pos: { x: 70, y: -170 }, tag: 'valve', next: ['v3'] },
+      { id: 'v3', pos: { x: 400, y: 120 }, tag: 'valve', next: ['relic'] },
+      { id: 'relic', pos: { x: 560, y: -250 }, tag: 'relic', next: ['gate'] },
+      { id: 'gate', pos: { x: 640, y: -230 }, tag: 'gate', next: [] },
+      { id: 'gate_challenge', pos: { x: 640, y: 90 }, tag: 'gate', next: [] },
+    ),
+  },
   nav: nodes(
     { id: 'start', pos: { x: -620, y: 60 }, tag: 'start', next: ['v1'] },
     { id: 'v1', pos: { x: -270, y: 80 }, tag: 'valve', next: ['v2'] },
@@ -124,18 +140,71 @@ const bell: RoomDef = {
   entry: { x: 290, y: 290 },
   gate: null,
   objective: { kind: 'boss', text: 'Învinge Turnătorul' },
-  boss: { spawnDist: 250 },
+  boss: { spawnDist: 250, kind: 'foundry', victory: 'Turnătorul a căzut. Clopotul tace.' },
   nav: nodes(
     { id: 'start', pos: { x: 290, y: 290 }, tag: 'start', next: ['ring'] },
     { id: 'ring', pos: { x: 260, y: 0 }, tag: 'boss', next: [] },
   ),
 };
 
-export const FOUNDRY: DungeonDef = {
-  id: 'foundry', name: 'Turnătoria Clopotului',
-  scaling: { enemyCountPerExtra: 0.4, enemyHpPerExtra: 0.2, bossHpPerExtra: 0.9 },
-  rooms: [chains, furnaces, altar, bell],
+// ── Camerele ramificației (inserate după Cuptoare, în funcție de ieșirea aleasă) ──
+const eliteGeom = (): RoomGeom => ({
+  shape: { type: 'rect', hw: 420, hh: 300 },
+  obstacles: [{ pos: { x: -60, y: -130 }, r: 32, kind: 'pillar' }, { pos: { x: -60, y: 130 }, r: 32, kind: 'pillar' }],
+});
+const branchElite: RoomDef = {
+  id: 'branch_elite', name: 'Cuptorul Elitei',
+  intro: 'Un singur inamic, dar mare: aura lui arde pe cine stă lipit. Citește-i loviturile și lovește-l când rămâne deschis. Cade echipament.',
+  geom: eliteGeom,
+  entry: { x: -360, y: 0 },
+  gate: { pos: { x: 370, y: 0 }, radius: 80 },
+  objective: { kind: 'elite', text: 'Învinge elita' },
+  groupsStart: 'enter',
+  groups: [{ t: 1, kind: 'elite', n: 1, at: [{ x: 160, y: 0 }] }],
+  nav: nodes(
+    { id: 'start', pos: { x: -360, y: 0 }, tag: 'start', next: ['fight'] },
+    { id: 'fight', pos: { x: -120, y: 0 }, tag: 'fight', next: ['gate'] },
+    { id: 'gate', pos: { x: 370, y: 0 }, tag: 'gate', next: [] },
+  ),
 };
 
-export const DUNGEONS: Record<string, DungeonDef> = { foundry: FOUNDRY };
-export const DEFAULT_DUNGEON = 'foundry';
+const platePos = [-160, 0, 160].flatMap(y => [-160, 0, 160].map(x => ({ x, y })));
+const platesGeom = (): RoomGeom => ({ shape: { type: 'rect', hw: 340, hh: 260 }, obstacles: [] });
+const branchPlates: RoomDef = {
+  id: 'branch_plates', name: 'Podeaua Aprinsă',
+  intro: 'Plăcile se aprind în tipar: o placă care se înroșește lovește după o secundă. Supraviețuiește 30 de secunde mutându-te pe plăcile stinse.',
+  geom: platesGeom,
+  entry: { x: -300, y: 0 },
+  gate: { pos: { x: 300, y: 0 }, radius: 70 },
+  objective: { kind: 'plates', text: 'Supraviețuiește pe plăci', duration: 30 },
+  plates: {
+    pos: platePos, radius: 66, warn: 1.0, lit: 0.7, rest: 0.7, grace: 3,
+    // Indici 0..8 (rând cu rând). Tiparele lasă mereu cel puțin 3 plăci libere.
+    patterns: [[0, 1, 2], [2, 5, 8], [0, 2, 4, 6, 8], [3, 4, 5], [0, 3, 6], [1, 3, 5, 7], [6, 7, 8], [0, 1, 3]],
+  },
+  nav: nodes(
+    { id: 'start', pos: { x: -300, y: 0 }, tag: 'start', next: ['mid'] },
+    { id: 'mid', pos: { x: 0, y: 0 }, tag: 'safe', next: ['gate'] },
+    { id: 'gate', pos: { x: 300, y: 0 }, tag: 'gate', next: [] },
+  ),
+};
+
+export const FOUNDRY: DungeonDef = {
+  id: 'foundry', name: 'Turnătoria Clopotului',
+  info: {
+    id: 'foundry', name: 'Turnătoria Clopotului',
+    desc: 'Prima expediție: lanțuri, cuptoare cu jeturi de foc, un altar de rune și Turnătorul în camera clopotului.',
+    special: 'Jeturi de foc semnalizate și supape: lovește între explozii. Prima victorie deschide o ramificație (elită sau provocare).',
+    loot: ['Arme: sulițe', 'Armuri: cap, piept, picioare', 'Inele de jar / conductor', 'Elită: echipament', 'Provocare: recompensă magică'],
+    roomNames: ['Sala Lanțurilor', 'Cuptoarele', 'Altarul Runelor', 'Camera Clopotului'],
+    minutes: [5, 8],
+    branch: { elite: 'Elită — echipament', challenge: 'Provocare de poziționare — recompensă magică' },
+    veteran: {
+      desc: 'Prima undă a clopotului lasă un sector încins care schimbă traseul la a doua undă (cale de evitare marcată). Viață și daune +30%.',
+      reward: 'Material rar de turnătorie + șanse mai bune la piese rare', hpMul: 1.3, dmgMul: 1.3,
+    },
+  },
+  scaling: { enemyCountPerExtra: 0.4, enemyHpPerExtra: 0.2, bossHpPerExtra: 0.9 },
+  rooms: [chains, furnaces, altar, bell],
+  branchRooms: { elite: branchElite, challenge: branchPlates },
+};

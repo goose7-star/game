@@ -96,7 +96,7 @@ export interface RoomDef {
   jetCycle?: { idle: number; warn: number; fire: number };
   altar?: { pos: Vec; target: Vec };
   relic?: Vec;
-  boss?: { spawnDist: number };
+  boss?: { spawnDist: number; kind: 'foundry' | 'cantor'; victory: string };
   /** Puncte de traseu (graf simplu) pentru auto-dungeon. */
   nav: NavNode[];
   /** Conductoarele camerei (descărcarea demonstrativă) și mijlocul ei. */

@@ -134,7 +134,7 @@ const CSS = `
 #wnd ul.l { margin: 4px 0 0; padding-left: 18px; font-size: 13px; line-height: 1.5; }
 #wnd .keep li::marker { color: #6dff8a; } #wnd .lose li::marker { color: #ff8a9a; }
 /* final */
-.chcards { display: flex; gap: 14px; justify-content: center; margin: 10px 0; flex-wrap: wrap; }
+.chcards { display: flex; align-items: stretch; gap: 14px; justify-content: center; margin: 10px 0; flex-wrap: wrap; }
 .chcard { pointer-events: auto; width: 330px; text-align: left; padding: 12px 14px; font: inherit; color: #eadbc8; background: linear-gradient(#241910, #140e0a); border: 1px solid #6a4a30; border-radius: 4px; cursor: pointer; font-size: 14px; line-height: 1.45; }
 .chcard:hover { border-color: #ffa23a; box-shadow: 0 0 20px rgba(255,140,40,.3); }
 .chcard .t { font-size: 18px; } .chcard .d { font-size: 12px; color: #a8967f; margin-top: 4px; }

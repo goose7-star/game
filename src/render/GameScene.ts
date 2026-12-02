@@ -15,6 +15,7 @@ import { Lobby, SessionBadge, getCharId, rememberMatch, type LobbyChoice } from 
 import { Refuge } from '../ui/refuge';
 import { applyUrlFlags, createProfileService, type ProfileSink } from '../profile/clients';
 import { wsTransport } from '../net/transport';
+import { HUB } from '../sim/hub';
 
 export class GameScene extends Phaser.Scene {
   session: Session | null = null;
@@ -36,6 +37,13 @@ export class GameScene extends Phaser.Scene {
   profileReady: Promise<ProfileSink> | null = null;
   refuge: Refuge | null = null;
   private refugeFromLobby = false;
+  /** Interfața (ferestrele pieței) se abonează aici: cheamă cb(npc) când jucătorul local interacționează cu un loc din piață. */
+  private interactCbs = new Set<(npc: string) => void>();
+  onInteract(cb: (npc: string) => void) { this.interactCbs.add(cb); return () => { this.interactCbs.delete(cb); }; }
+  /** Pornește o expediție (poarta / ecranul de pradă). */
+  startExpedition(dungeonId: string, difficulty: string, seriesN = 1) { this.session?.startExpedition(dungeonId, difficulty, seriesN); }
+  /** „Întoarce-te în piață” după victorie / înfrângere. */
+  returnToHub() { this.sfx.unlock(); this.refuge?.close(); this.session?.enterHub(); }
 
   constructor() { super('game'); }
 
@@ -75,7 +83,7 @@ export class GameScene extends Phaser.Scene {
     this.profileReady = this.net.then(async n => {
       const svc = await createProfileService(n, url => wsTransport(url));
       // Rebornul e refuzat cât timp ești într-o expediție în curs (refugiul: lobby sau ecranele de final).
-      svc.setBusyCheck(() => this.started && !!this.session && this.session.status === 'playing' && !this.session.view.over);
+      svc.setBusyCheck(() => this.started && !!this.session && this.session.status === 'playing' && !this.session.view.over && this.session.view.phase !== 'hub');
       try {
         await svc.load(getCharId(n.kind === 'bc'), localStorage.getItem('cdf_name') || 'Vânător');
         await applyUrlFlags(svc);
@@ -221,7 +229,13 @@ export class GameScene extends Phaser.Scene {
 
     if (this.started) this.hud.setSeries(s.series, s.pid);
     if (this.started && !w.choosingMod && !w.over && !this.refuge?.isOpen) {
-      s.sendInput(this.input2.sample(screenToIso, hero.aim));
+      const inp = this.input2.sample(screenToIso, hero.aim);
+      // Piața: clic pe un NPC deschide fereastra (act interact, validat de server) în loc să lovească.
+      if (w.phase === 'hub' && inp.meleePressed) {
+        const npc = HUB.npcs.find(n => Math.hypot(inp.aim.x - n.pos.x, inp.aim.y - n.pos.y) < 85);
+        if (npc) { s.interact(npc.id); inp.meleePressed = false; }
+      }
+      s.sendInput(inp);
     } else {
       // În meniuri: fără acțiuni și fără mers, dar eroul privește spre cursor.
       this.input2.flushActions();
@@ -230,11 +244,18 @@ export class GameScene extends Phaser.Scene {
     }
 
     const events = w.drainEvents();
+    for (const e of events) if (e.type === 'interact' && (!e.pid || e.pid === w.pid)) this.openInteraction(e.npc);
     const W = w as unknown as World;
     this.sfx.handle(events, W);
     this.renderer2.handle(events);
     this.renderer2.draw(W, dt);
     if (this.started) this.hud.update(W, this.personal(events, w));
+  }
+
+  private openInteraction(npc: string) {
+    this.sfx.unlock();
+    for (const cb of [...this.interactCbs]) { try { cb(npc); } catch (err) { console.error(err); } }
+    try { window.dispatchEvent(new CustomEvent('cdf:interact', { detail: { npc } })); } catch { /* fără DOM */ }
   }
 
   /** HUD-ul primește evenimentele personale (rănire, modificare aleasă) doar pentru jucătorul local. */
@@ -273,6 +294,12 @@ export class GameScene extends Phaser.Scene {
       /** Profilul (ProfileService) și seria curentă. */
       get profileService() { return scene.profileService; },
       get series() { return scene.session?.series ?? null; },
+      /** Abonare la interacțiunile din piață (smith | runes | gate | reborn) și comenzi de sesiune. */
+      onInteract: (cb: (npc: string) => void) => scene.onInteract(cb),
+      interact: (npc: string) => scene.session?.interact(npc),
+      startExpedition: (d: string, df: string, n = 1) => scene.startExpedition(d, df, n),
+      returnToHub: () => scene.returnToHub(),
+      equipSkill: (slot: 'q' | 'e', skill: string) => scene.session?.equipSkill(slot, skill),
       /** Lumea autoritară, doar când serverul rulează în acest browser (solo / gazdă). */
       get serverWorld() { const s = scene.session; return s?.server?.matches.get(s.code)?.world; },
       /** Coordonate de lume → pixeli în canvas (pentru teste care dau clic pe ținte). */

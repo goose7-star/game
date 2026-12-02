@@ -15,16 +15,16 @@ import type { Scaling } from './types';
 
 export const CR = {
   echo: {
-    hp: 24, radius: 15, speed: 142, windup: 0.55, lungeSpeed: 650, lungeTime: 0.2, reach: 130, lineLen: 150, lineWidth: 44,
-    damage: 12, recover: 1.0, cooldown: 1.3, splitRange: 300, splitTime: 0.75, cloneHp: 12, cloneLife: 9, flank: 135, maxAlive: 9, maxWindups: 2,
+    hp: 32, radius: 15, speed: 142, windup: 0.55, lungeSpeed: 650, lungeTime: 0.2, reach: 130, lineLen: 150, lineWidth: 44,
+    damage: 12, recover: 1.0, cooldown: 1.3, splitRange: 300, splitTime: 0.75, cloneHp: 16, cloneLife: 9, flank: 135, maxAlive: 9, maxWindups: 2,
   },
   ringer: {
-    hp: 150, radius: 22, speed: 70, guardRadius: 150, tollFirst: 6, tollEvery: 9, tollWindup: 0.95, recover: 1.5,
+    hp: 260, radius: 22, speed: 70, guardRadius: 150, tollFirst: 6, tollEvery: 9, tollWindup: 0.95, recover: 1.5,
     /** Daune ramase (fracțiune) când lovitura vine din față: clopotarul însuși / aliatul legat. */
     front: 0.35, ally: 0.3, summonCap: 5, aggro: 210, turn: 1.8, slotR: 78,
   },
   elite: {
-    hp: 260, radius: 26, speed: 108, aura: 85, auraDmg: 5, auraTick: 0.9,
+    hp: 520, radius: 26, speed: 108, aura: 85, auraDmg: 5, auraTick: 0.9,
     slamWindup: 0.85, slamRadius: 88, slamReach: 62, slamDamage: 20, slamRange: 105,
     chargeWindup: 0.8, chargeTrack: 0.5, chargeSpeed: 720, chargeTime: 0.4, chargeLen: 310, chargeWidth: 58, chargeDamage: 18,
     recover: 1.6, cooldown: 0.9,

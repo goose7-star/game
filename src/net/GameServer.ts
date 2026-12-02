@@ -605,7 +605,7 @@ export class GameServer {
       const pos = { x: p.hero.pos.x + 80, y: p.hero.pos.y };
       w.pickups.push({ id: w.id(), kind: 'gear', pos, t: 0, owner: mem.pid });
       w.emit({ type: 'drop', pos: { ...pos }, kind: 'gear', pid: mem.pid });
-      w.emit({ type: 'message', text: 'Ai găsit o piesă de echipament. Ridic-o și echipeaz-o din fereastra personajului.', duration: 6, pid: mem.pid });
+      w.emit({ type: 'message', text: 'Ai găsit o piesă de echipament. Ridică-o și echipeaz-o din fereastra personajului.', duration: 6, pid: mem.pid });
       m.drops.set(mem.pid, false);
     }
   }
@@ -846,7 +846,7 @@ export class GameServer {
 
   /** Personajul e într-o expediție în curs (nu e permis rebornul). */
   inExpedition(charId: string): boolean {
-    for (const m of this.matches.values()) if (!m.world.over && m.members.some(x => x.charId === charId)) return true;
+    for (const m of this.matches.values()) if (!m.world.over && m.world.phase !== 'hub' && m.members.some(x => x.charId === charId)) return true;
     return false;
   }
 
@@ -855,7 +855,22 @@ export class GameServer {
     const store = this.opts.profiles;
     if (!store) return;
     const p = store.get(mem.charId);
-    if (p) { mem.loadout = loadoutOf(p); mem.botPrefs = { ...p.botPrefs }; }
+    if (p) this.syncMember(mem, p);
+  }
+
+  /** Reîmprospătează ce știe serverul despre membru din profilul lui (loadout, preferințe, deblocări). */
+  private syncMember(mem: Member, p: Profile) {
+    mem.loadout = loadoutOf(p); mem.botPrefs = { ...p.botPrefs };
+    mem.unlocks = p.unlocks; mem.played = hasPlayed(p); mem.firstDrop = p.claimed.includes(firstDropId(p.charId));
+  }
+
+  /** Echipamentul / magiile / evoluțiile se aplică LIVE jucătorului din partidă (și în expediție, și în piață). */
+  private pushLoadout(charId: string, p: Profile) {
+    for (const m of this.matches.values()) for (const mem of m.members) {
+      if (mem.charId !== charId) continue;
+      this.syncMember(mem, p);
+      m.world.applyLoadout(mem.pid, mem.loadout);
+    }
   }
 
   /** Preferințele botului se aplică imediat jucătorului din partidă. */
@@ -877,7 +892,9 @@ export class GameServer {
       const pf = sanitizeSummary(msg.pf);
       if (!pf) return;
       c.member.loadout = loadoutFromSummary(pf);
+      Object.assign(c.member, { unlocks: pf.unlocks, played: pf.played, firstDrop: pf.firstDrop });
       this.applyPrefsLiveMember(c.match!, c.member, pf.prefs);
+      c.match!.world.applyLoadout(c.member.pid, c.member.loadout);
       return;
     }
     if (msg.op === 'load') {
@@ -891,10 +908,10 @@ export class GameServer {
     const p0 = this.loadProfile(charId, '');
     let p = p0, applied = true, error: string | undefined;
     switch (msg.op) {
-      case 'equip': p = equipItem(p0, String(msg.itemId ?? '')); applied = p !== p0; break;
-      case 'unequip': {
-        const slot = msg.slot === 'talisman' || msg.slot === 'ring' ? msg.slot as ItemSlot : null;
-        if (slot) p = unequipSlot(p0, slot); else applied = false;
+      case 'equip': case 'unequip': case 'buy': case 'sell': case 'skills': case 'evolution': case 'choice': case 'pursuit': {
+        if (!(PROFILE_OPS as readonly string[]).includes(msg.op)) break;
+        const r = applyOp(p0, msg.op, msg as Record<string, unknown>);
+        p = r.profile; applied = r.applied; error = r.error;
         break;
       }
       case 'prefs': {
@@ -917,7 +934,7 @@ export class GameServer {
       }
       default: return this.send(c, { t: 'profile', p: p0, rq, applied: false, error: 'Operație necunoscută.' });
     }
-    if (applied && p !== p0) store.put(p);
+    if (applied && p !== p0) { store.put(p); this.pushLoadout(charId, p); }
     this.send(c, { t: 'profile', p, rq, applied, ...(error ? { error } : {}) });
     if (applied) this.sendToChar(charId, { t: 'profile', p }, c);
   }

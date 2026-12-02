@@ -13,7 +13,8 @@ import { updateSpear } from './spear';
 import { updateSkills, updateSkillEffects } from './skills';
 import { updateHazards } from './mods';
 import { updateEnemies, makeEnemy } from './enemies';
-import { updateDirector, initDirector, debugSkipTo, chooseRune, type DirectorState } from './director';
+import { updateDirector, initDirector, debugSkipTo, chooseRune, startExpedition, enemyDamageMul, type DirectorState, type Difficulty } from './director';
+import { guardMitigate } from './dungeon/variants';
 
 /** Un jucător din partidă. Identitatea (id) e separată de numele afișat. */
 export interface Player {
@@ -280,6 +281,9 @@ export class World {
   /** Interacțiune prin clic cu un loc din piață (serverul verifică distanța). */
   interact(pid: string, npc: string) { return interact(this, pid, npc); }
 
+  /** Pornește o expediție (Nyx): dungeon 'foundry' | 'crypt', dificultate, ramificație (după prima victorie). */
+  startExpedition(dungeonId: string, difficulty: Difficulty = 'normal', opts: { branch?: boolean } = {}) { startExpedition(this, dungeonId, difficulty, opts); }
+
   /** Doar pentru testare: sare direct la o fază a partidei. */
   debugSkipTo(phase: string) { debugSkipTo(this, phase); }
 
@@ -449,6 +453,7 @@ export function damageEnemy(w: World, e: Enemy, amount: number, source: DamageSo
     w.emit({ type: 'immune', pos: copy(e.pos), enemyId: e.id });
     return;
   }
+  amount = guardMitigate(w, e, amount, source); // scutul Clopotarului (Nyx): reduce daunele frontale ale aliaților legați
   let dmg = amount;
   const heavy = e.vulnerable || source === 'return';
   if (e.vulnerable) dmg *= 1.5;
@@ -489,7 +494,7 @@ export function damageHero(w: World, amount: number, source: DamageSource, from:
   if (!h.alive || h.invuln > 0) return false;
   // Armura (echipament) reduce daunele primite.
   const armor = Math.min(0.6, Math.max(0, w.cur.loadout?.gear.armor ?? 0));
-  amount = Math.max(1, Math.round(amount * (1 - armor)));
+  amount = Math.max(1, Math.round(amount * enemyDamageMul(w) * (1 - armor))); // Veteran: daune inamici ×1.3
   h.hp -= amount;
   h.invuln = CFG.hero.hurtInvuln;
   h.hurtFlash = 0.25;

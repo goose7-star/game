@@ -1,0 +1,43 @@
+// Capturi etapa 2 (Iris): piața, curtea de antrenament, Cripta (Clopotar, Cantor + Furtună), sulița aprinsă.
+// Rulează: node tests/e2e/iris-v3.cjs [hub|crypt|storm|all]
+const { chromium } = require('playwright');
+const { spawn } = require('child_process');
+const PORT = 5197, OUT = __dirname + '/shots/';
+const which = process.argv[2] || 'all';
+(async () => {
+  process.on('unhandledRejection', e => { console.log('EROARE', e.message.slice(0, 300)); });
+  const vite = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { cwd: __dirname + '/../..', stdio: 'ignore' });
+  await new Promise(r => setTimeout(r, 3500));
+  const b = await chromium.launch();
+  const page = await (await b.newContext({ viewport: { width: 1280, height: 720 } })).newPage();
+  const errs = []; page.on('pageerror', e => errs.push(e.message)); page.on('console', m => { if (m.type() === 'error') errs.push(m.text()); });
+  await page.goto(`http://localhost:${PORT}/`); await page.waitForTimeout(1500);
+  await page.click('#b-start'); await page.waitForSelector('#lb-solo', { state: 'visible' });
+  await page.click('#lb-solo'); await page.waitForTimeout(1500);
+  const enter = page.locator('#lb-enter'); if (await enter.count()) await enter.click().catch(() => {});
+  await page.waitForTimeout(800);
+  const W = () => page.evaluate(() => 0);
+  const hero = (x, y, ax, ay) => page.evaluate(([x, y, ax, ay]) => { const w = window.__game.serverWorld; const p = w.players[0]; p.hero.pos = { x, y }; p.hero.vel = { x: 0, y: 0 }; p.spear.pos = { x, y }; if (ax !== undefined) p.hero.aim = { x: ax, y: ay }; }, [x, y, ax, ay]);
+  const shot = async n => { await page.waitForTimeout(900); await page.screenshot({ path: OUT + 'iris-v3-' + n + '.png' }); console.log('shot', n); };
+
+  if (which === 'hub' || which === 'all') {
+    await page.evaluate(() => window.__game.serverWorld.enterHub());
+    await page.waitForTimeout(2500);
+    await hero(170, 170, 300, 120); await shot('hub-spawn');
+    // Eroul în fața fierăriei, lângă fierar: indicația NPC.
+    await hero(-400, 40, -480, 0); await shot('hub-fieraria-prompt');
+    // În spatele clădirii (clădirea acoperă eroul).
+    await hero(-610, -90, -500, -40); await shot('hub-in-spatele-fierariei');
+    await hero(40, -330, 120, -380); await shot('hub-atelier-prompt');
+    await hero(-60, -540, 0, -500); await shot('hub-in-spatele-atelierului');
+    await hero(520, 260, 560, 300); await shot('hub-poarta-prompt');
+    await hero(-330, 380, -400, 420); await shot('hub-altar-prompt');
+    // Curtea de antrenament.
+    await hero(300, -160, 420, -300); await shot('hub-curte');
+    await page.evaluate(() => { const w = window.__game.serverWorld; const p = w.players[0]; p.skills.q = 'bolt'; });
+    await page.keyboard.press('KeyQ'); await page.waitForTimeout(150); await shot('hub-curte-fulger');
+  }
+  console.log('erori:', errs.slice(0, 8));
+  await b.close(); vite.kill();
+  process.exit(0);
+})();

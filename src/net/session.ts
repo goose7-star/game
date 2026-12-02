@@ -91,6 +91,8 @@ export class Session {
     this.sink = opts.profile ?? null;
     this.profileService = opts.profile ?? new ClientProfileService(memoryBackend());
     this.bind(t);
+    // startExpedition din profil (fereastra porții) = act către serverul de partidă.
+    this.sink?.setLauncher((d, df, n) => this.startExpedition(d, df, n));
     // Profil la client (room / solo local): rezumatul nou (echipament, prefs) ajunge la gazdă pentru expediția următoare.
     if (this.sink && this.sink.authority === 'client') {
       this.unsubProfile = this.sink.onChange(() => {
@@ -255,6 +257,14 @@ export class Session {
   /** Alegeri generice per jucător (ex. act('chooseRune', 'chain_bolt'), act('setMode', 'auto_combat')). */
   act(fn: string, ...args: (string | number | boolean)[]) { this.send({ t: 'act', fn, args }); }
   restart() { this.send({ t: 'restart' }); }
+  /** Clic / E pe un loc din piață (serverul verifică distanța și răspunde cu evenimentul `interact`). */
+  interact(npc: string) { this.act('interact', npc); }
+  /** Magie pe Q sau E (doar descoperite); se salvează în profil. */
+  equipSkill(slot: 'q' | 'e', skill: string) { this.act('equipSkill', slot, skill); }
+  /** Pornește o expediție din piață sau de pe ecranul de pradă (poarta). Serverul validează deblocările. */
+  startExpedition(dungeonId: string, difficulty: string, seriesN = 1) { this.act('startExpedition', dungeonId, difficulty, seriesN); }
+  /** „Întoarce-te în piață” după victorie / înfrângere. */
+  enterHub() { this.act('enterHub'); }
   /** Propune o serie de n expediții (1–10); în duo celălalt jucător trebuie s-o accepte. */
   proposeSeries(n: number) { this.send({ t: 'series', op: 'propose', n }); }
   acceptSeries() { this.send({ t: 'series', op: 'accept' }); }
@@ -274,6 +284,7 @@ export class Session {
     if (this.status === 'closed') return;
     this.status = 'closed';
     this.unsubProfile?.();
+    this.sink?.setLauncher(null);
     try { this.send({ t: 'bye' }); } catch { /* ignorat */ }
     this.t.close();
     void this.host?.stop();
