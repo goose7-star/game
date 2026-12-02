@@ -1,14 +1,19 @@
 // Protocolul de rețea al „Clopotului de Fier” (Nexus). Mesaje JSON mici, independente de transport.
 //
 // Client → server (C2S):
-//   hello   { t:'hello', v, charId, name, mode:'solo'|'create'|'join', code? }   intrare / reconectare (același charId + cod = același erou)
+//   hello   { t:'hello', v, charId, name, mode:'solo'|'create'|'join', code?, pf? } intrare / reconectare (același charId + cod = același erou)
+//                                                                                   pf = rezumatul profilului (ProfileSummary) când serverul nu are stocare
 //   i       { t:'i', q, m:[x,y], a:[x,y], c:{melee,spear,dash,skill1,...}, f? }     input; c = CONTOARE cumulative de apăsări per acțiune
 //                                                                                   (orice câmp `<x>Pressed` din InputState, generic; robuste la pierderi/duplicate);
 //                                                                                   f = alte câmpuri booleene ale InputState (ex. manual)
 //   mod     { t:'mod', mod }                                                        alegerea modificării suliței
 //   act     { t:'act', fn, args }                                                   alegeri per jucător: chooseMod [mod] / chooseRune [rune] / setMode [mode]
 //                                                                                   (doar din listă; serverul adaugă pid-ul expeditorului)
-//   profile { t:'profile', … }                                                      REZERVAT: profil / refugiu / recompense (etapa următoare)
+//   profile { t:'profile', op, rq?, … }                                             profil / refugiu (vezi ProfileOp mai jos); rq = nr. cererii (răspunsul îl repetă)
+//            op: load{charId,name} | equip{itemId} | unequip{slot} | prefs{prefs} | name{name} | fastXp{on}
+//                | reborn{rune,requestId}                — serverul Node le validează și salvează profilul
+//                | sync{pf}                              — gazda fără stocare (room / solo): rezumat nou (loadout + prefs)
+//   series  { t:'series', op:'propose'|'accept'|'stop', n? }                        seria de expediții (decisă de server)
 //   restart { t:'restart' }                                                         partidă nouă cu aceiași jucători (după victorie/înfrângere sau solo)
 //   ping    { t:'ping', ts }
 //   debug   { t:'debug', op, arg? }                                                 doar dacă serverul are allowDebug
@@ -20,10 +25,17 @@
 //   s       snapshot compact (vezi snapshot.ts), conține și evenimentele World ale tick-urilor dintre snapshot-uri
 //   sc      { t:'sc', sc:{id:[chei]} }                                              scheme pentru decodarea snapshot-urilor (trimise înainte)
 //   pong    { t:'pong', ts }
+//   profile { t:'profile', p, rq?, applied?, error? }                               profilul (Node), după load / modificare / recompensă
+//   reward  { t:'reward', id, kills, victory, notice?, p? }                          recompensa unei expediții: id = `${cod}:${generație}:${charId}`;
+//                                                                                   Node trimite notice (RewardNotice) + profilul salvat; fără stocare,
+//                                                                                   clientul o construiește și o aplică (buildReward/applyReward, idempotent)
+//   series  { t:'series', s: SeriesState }
 //
 // Serverul e autoritar: clientul trimite doar intenții (direcție, țintă, apăsări); daunele, viața, cooldown-urile
 // și fazele se decid pe server.
 import type { InputState, ModId } from '../sim/types';
+import type { Profile } from '../profile/progression';
+import type { RewardNotice, SeriesState } from '../profile/service';
 
 export const PROTOCOL_VERSION = 1;
 export const TICK_HZ = 30;
@@ -51,11 +63,12 @@ export function normalizeCode(raw: string): string | null {
 export type HelloMode = 'solo' | 'create' | 'join';
 
 export type C2S =
-  | { t: 'hello'; v: number; charId: string; name: string; mode: HelloMode; code?: string }
+  | { t: 'hello'; v: number; charId: string; name: string; mode: HelloMode; code?: string; pf?: unknown }
   | { t: 'i'; q: number; m: [number, number]; a: [number, number]; c: Record<string, number>; f?: Record<string, boolean> }
   | { t: 'mod'; mod: ModId }
   | { t: 'act'; fn: string; args: (string | number | boolean)[] }
   | { t: 'profile'; op: string; [k: string]: unknown }
+  | { t: 'series'; op: 'propose' | 'accept' | 'stop'; n?: number }
   | { t: 'restart' }
   | { t: 'ping'; ts: number }
   | { t: 'debug'; op: string; arg?: unknown }
@@ -67,9 +80,23 @@ export type S2C =
   | { t: 'welcome'; pid: string; code: string; slot: number; solo: boolean }
   | { t: 'error'; code: ErrorCode; msg: string }
   | { t: 'pong'; ts: number }
+  | { t: 'profile'; p: Profile | null; rq?: number; applied?: boolean; error?: string }
+  | RewardMsg
+  | { t: 'series'; s: SeriesState }
   /** Scheme (liste de chei) pentru decodarea snapshot-urilor — vezi snapshot.ts. */
   | { t: 'sc'; sc: Record<number, string[]> }
   | WireSnapshot;
+
+/** Recompensa unei expediții, decisă de server pentru un personaj. */
+export interface RewardMsg {
+  t: 'reward';
+  id: string;
+  kills: number;
+  victory: boolean;
+  /** Doar de la serverul Node (care a aplicat-o și a salvat profilul). */
+  notice?: RewardNotice;
+  p?: Profile;
+}
 
 /** Snapshot-ul de pe fir (detalii în snapshot.ts). */
 export interface WireSnapshot {

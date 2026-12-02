@@ -3,6 +3,8 @@
 import { CFG } from '../sim/config';
 import type { ControlMode, GameEvent, ModId, Phase, RuneId } from '../sim/types';
 import type { World } from '../sim/world';
+import type { RewardNotice, SeriesState } from '../profile/service';
+import { esc, rewardHtml } from './refuge';
 
 export interface HudCallbacks {
   onStart: () => void;
@@ -13,6 +15,14 @@ export interface HudCallbacks {
   onChooseRune?: (r: RuneId) => void;
   /** Schimbarea modului de control (manual / auto-luptă / auto-dungeon). */
   onSetMode?: (m: ControlMode) => void;
+  /** Deschide Refugiul (butoane în ecranul de start și în ecranele de final). */
+  onOpenRefuge?: () => void;
+  /** „Oprește după această expediție”. */
+  onStopSeries?: () => void;
+  /** Acceptă seria propusă de coleg. */
+  onAcceptSeries?: () => void;
+  /** Propune o serie de n expediții (1–10), de pe ecranul de victorie. */
+  onProposeSeries?: (n: number) => void;
 }
 
 const RUNES: Record<RuneId, { name: string; effect: string; icon: string; cls: string }> = {
@@ -71,6 +81,11 @@ export class Hud {
   private curMod: ModId = 'none';
   private cache: Record<string, string> = {};
   private runeOffers: RuneId[] = [];
+  private reward: RewardNotice | null = null;
+  private series: SeriesState | null = null;
+  private localPid = '';
+  private endW: World | null = null;
+  private serieN = 3;
 
   constructor(private cb: HudCallbacks) {
     this.root = document.getElementById('ui')!;
@@ -100,6 +115,7 @@ export class Hud {
         <div id="boss"><div class="nm" id="boss-nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
         <div id="objective" class="panel-box"></div>
         <div id="gate-msg"></div>
+        <div id="series-box"></div>
       </div>
       <div id="hud-msg"></div>
       <div id="hud-help" class="panel-box">
@@ -117,7 +133,7 @@ export class Hud {
       </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'series-box', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
     this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
     this.el['b-help'].addEventListener('click', () => this.toggleHelp());
     this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.addEventListener('click', () => this.cb.onSetMode?.(b.dataset.m as ControlMode)));
@@ -147,10 +163,12 @@ export class Hud {
         <div><kbd>M</kbd>sunet pornit / oprit</div><div><kbd>H</kbd>arată / ascunde comenzile</div>
       </div>
       <button class="big" id="b-start">Intră în turnătorie</button>
+      ${this.cb.onOpenRefuge ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}
       <div class="note">Sfat: sulița lovește mult mai tare pe drumul de întoarcere. Aruncă-o dincolo de inamici, apoi cheam-o prin ei. (Enter / Space)</div>
     </div>`;
     this.screen.style.display = 'flex';
     this.screen.querySelector('#b-start')!.addEventListener('click', () => this.cb.onStart());
+    this.screen.querySelector('#b-refuge')?.addEventListener('click', () => this.cb.onOpenRefuge?.());
     this.lastKey = '';
   }
 
@@ -158,7 +176,7 @@ export class Hud {
 
   showPlaying() {
     this.screen.style.display = 'none'; this.screen.innerHTML = '';
-    this.lastKey = ''; this.lastHp = -1; this.cache = {};
+    this.lastKey = ''; this.lastHp = -1; this.cache = {}; this.reward = null; this.endW = null; this.renderSeries();
     if (this.curMod !== 'none') this.prevMod = this.curMod;
     this.curMod = 'none';
     this.el['hud-tl'].style.display = 'block'; this.el['hud-top'].style.display = 'block'; this.el['hud-tr'].style.display = 'block';
@@ -173,6 +191,52 @@ export class Hud {
   }
 
   confirmRestart() { return true; }
+
+  /** Recompensa personală după expediție (loot + XP); se afișează pe ecranul de final. */
+  showReward(n: RewardNotice) { this.reward = n; if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); }
+
+  /** Starea seriei de expediții (null = fără serie). */
+  setSeries(s: SeriesState | null, localPid: string) {
+    const k = JSON.stringify(s) + localPid;
+    if (k === this.cache['__series']) return;
+    this.cache['__series'] = k;
+    this.series = s; this.localPid = localPid;
+    this.renderSeries();
+    if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW);
+  }
+
+  /** Textul seriei: [stare scurtă, acțiune?]. */
+  private seriesInfo(): { line: string; accept: boolean; stop: boolean } | null {
+    const s = this.series;
+    if (!s || (s.total <= 1 && !s.ended)) return null;
+    const me = this.localPid;
+    if (s.ended) {
+      const msg = s.ended === 'completed' ? `Seria s-a încheiat: ${s.total}/${s.total}`
+        : s.ended === 'stopped' ? `Seria a fost oprită${s.stoppedBy ? ' de ' + esc(s.stoppedBy) : ''} după ${Math.max(0, s.index)}/${s.total}`
+        : `Seria s-a încheiat prin înfrângere (${Math.max(0, s.index - 1)}/${s.total} reușite)`;
+      return { line: msg, accept: false, stop: false };
+    }
+    if (!s.active) {
+      const ids = Object.keys(s.accepted);
+      const mine = !!s.accepted[me];
+      if (!mine) return { line: `Prietenul a propus o serie de ${s.total} — Acceptă`, accept: true, stop: false };
+      return { line: `Serie de ${s.total}: aștepți acceptul colegului (${ids.filter(i => s.accepted[i]).length}/${ids.length})`, accept: false, stop: false };
+    }
+    let line = `Expediția ${s.index} din ${s.total}`;
+    if (s.stopAfterCurrent) line += ' — se oprește după aceasta';
+    if (s.nextIn > 0) line += ` · Următoarea expediție în ${Math.ceil(s.nextIn)}s`;
+    return { line, accept: false, stop: !s.stopAfterCurrent };
+  }
+
+  private renderSeries() {
+    const i = this.seriesInfo();
+    const box = this.el['series-box'];
+    if (!i) { box.style.display = 'none'; box.innerHTML = ''; return; }
+    box.style.display = 'block';
+    box.innerHTML = `<span class="ser">${i.line}</span>${i.accept ? ' <button class="ibtn" id="b-sacc">Acceptă</button>' : ''}${i.stop ? ' <button class="ibtn" id="b-sstop">Oprește după această expediție</button>' : ''}`;
+    box.querySelector('#b-sacc')?.addEventListener('click', () => this.cb.onAcceptSeries?.());
+    box.querySelector('#b-sstop')?.addEventListener('click', () => this.cb.onStopSeries?.());
+  }
 
   private localMod(w: World): ModId {
     const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
@@ -298,7 +362,7 @@ export class Hud {
     this.lastKey = key;
     if (key === 'choose') this.showChoose();
     else if (key === 'rune') this.showRune();
-    else if (key === 'victory' || key === 'defeat') this.showEnd(w);
+    else if (key === 'victory' || key === 'defeat') { this.endW = w; this.showEnd(w); }
     else { this.screen.style.display = 'none'; this.screen.classList.remove('light'); }
   }
 
@@ -329,9 +393,17 @@ export class Hud {
     this.runeOffers.forEach((r, i) => this.screen.querySelector('#r' + (i + 1))!.addEventListener('click', () => this.cb.onChooseRune?.(r)));
   }
 
+  private endSeriesHtml(win: boolean): string {
+    const i = this.seriesInfo();
+    if (i) return `<div class="tip ser">${i.line}${i.accept ? ' <button class="ibtn" id="b-sacc">Acceptă</button>' : ''}${i.stop ? ' <button class="ibtn" id="b-sstop">Oprește după această expediție</button>' : ''}</div>`;
+    if (win && this.cb.onProposeSeries) return `<div class="tip">Serie de expediții: <select id="sel-n">${Array.from({ length: 10 }, (_, k) => `<option value="${k + 1}"${this.serieN === k + 1 ? ' selected' : ''}>${k + 1}</option>`).join('')}</select> <button class="ibtn" id="b-spropose">Propune seria</button></div>`;
+    return '';
+  }
+
   private showEnd(w: World) {
     const win = w.phase === 'victory', s = w.stats;
     this.screen.classList.remove('light');
+    const autoNext = !!this.series?.active && !this.series.ended && !this.series.stopAfterCurrent && this.series.nextIn > 0 && win;
     const used = (this.localMod(w) !== 'none' ? this.localMod(w) : this.curMod);
     const other = used === 'split_hook' ? 'ember_chain' : used === 'ember_chain' ? 'split_hook' : null;
     const tip = other
@@ -347,9 +419,17 @@ export class Hud {
         <div><div class="v">${s.returnHits}</div><div class="k">Lovituri la retur</div></div>
         <div><div class="v">${used === 'none' ? '—' : MODS[used].name}</div><div class="k">Modificare</div></div>
       </div>
-      ${tip ? `<div class="tip">${tip}</div>` : ''}
-      <button class="big" id="b-r">Joacă din nou (R)</button></div>`;
-    this.screen.querySelector('#b-r')!.addEventListener('click', () => this.cb.onRestart());
+      ${this.reward ? rewardHtml(this.reward) : ''}
+      ${this.endSeriesHtml(win)}
+      ${tip && !this.reward ? `<div class="tip">${tip}</div>` : ''}
+      <div>${autoNext ? '' : `<button class="big" id="b-r">${win ? 'Joacă din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onOpenRefuge ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
+    this.screen.querySelector('#b-r')?.addEventListener('click', () => this.cb.onRestart());
+    this.screen.querySelector('#b-refuge')?.addEventListener('click', () => this.cb.onOpenRefuge?.());
+    this.screen.querySelector('#b-sacc')?.addEventListener('click', () => this.cb.onAcceptSeries?.());
+    this.screen.querySelector('#b-sstop')?.addEventListener('click', () => this.cb.onStopSeries?.());
+    const sel = this.screen.querySelector<HTMLSelectElement>('#sel-n');
+    sel?.addEventListener('change', () => { this.serieN = Number(sel.value) || 1; });
+    this.screen.querySelector('#b-spropose')?.addEventListener('click', () => this.cb.onProposeSeries?.(this.serieN));
     if (used !== 'none') { this.prevMod = used; try { localStorage.setItem('cdf_lastMod', used); } catch { /* ignorat */ } }
   }
 }

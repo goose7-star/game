@@ -3,13 +3,29 @@
 //
 // Fiecare partidă: cod scurt, propria instanță World, tick fix 30 Hz. Clienții trimit doar intenții (C2S);
 // serverul trimite welcome, snapshot-uri compacte (implicit la 2 tick-uri ≈ 15 Hz) și evenimentele World.
+//
+// Progres (etapele D/E): la sfârșitul fiecărei expediții (generații) serverul decide recompensa fiecărui jucător
+// (id stabil `${cod}:${generație}:${charId}`, o singură dată per generație). Cu `profiles` (Node) o aplică și salvează
+// profilul; fără stocare (gazda room / solo în browser) trimite doar acordarea, iar clientul o aplică în propriul db
+// (applyReward e idempotent). Tot aici: seriile de expediții (SeriesState) și operațiile de refugiu (Node).
 import { World, emptyInput } from '../sim/world';
-import type { InputState, ModId } from '../sim/types';
+import { DEFAULT_BOT_PREFS, NO_GEAR, type BotPrefs, type ControlMode, type InputState, type ModId, type PlayerLoadout, type RuneId } from '../sim/types';
+import {
+  applyReward, buildReward, equip as equipItem, loadoutOf, newProfile, normalizeProfile, reborn as doReborn, unequip as unequipSlot,
+  type ItemSlot, type Profile,
+} from '../profile/progression';
+import type { SeriesState } from '../profile/service';
+import type { ProfileStore } from '../profile/store';
+import { loadoutFromSummary, sanitizePrefs, sanitizeSummary } from '../profile/summary';
 import { SnapshotEncoder, jsonBytes, schemasIn } from './snapshot';
 import {
   ACT_WHITELIST, MAX_PLAYERS, PROTOCOL_VERSION, RECONNECT_GRACE_S, TICK_HZ, finite, makeCode, normalizeCode, sanitizeName,
-  type C2S, type ErrorCode, type S2C, type WireSnapshot,
+  type C2S, type ErrorCode, type RewardMsg, type S2C, type WireSnapshot,
 } from './protocol';
+
+/** Pauza de pradă dintre expedițiile unei serii (s). */
+export const SERIES_PAUSE_S = 8;
+export const SERIES_MAX = 10;
 
 /** O conexiune a unui client, văzută de server. */
 export interface ServerConn {
@@ -46,6 +62,15 @@ interface Member {
   pending: Record<string, boolean>;
   /** Alte câmpuri booleene ale input-ului (ex. manual). */
   flags: Record<string, boolean>;
+  /** Ce aduce în următoarea expediție (din profil: rune permanente, echipament, nivel). */
+  loadout: PlayerLoadout;
+  botPrefs: BotPrefs;
+  /** Modul de control păstrat între expediții (restart). */
+  mode: ControlMode;
+}
+
+export function defaultSeries(): SeriesState {
+  return { total: 1, index: 1, accepted: {}, active: false, stopAfterCurrent: false, nextIn: 0 };
 }
 
 interface WireEv { n: number; enc: unknown }
@@ -64,6 +89,8 @@ interface Client {
   /** Ultima valoare (JSON) a fiecărui câmp World trimisă acestui client și de câte ori. */
   worldSent: Map<string, { json: string; n: number }>;
   closed: boolean;
+  /** Personajul legat de conexiune pentru operațiile de profil (Node). */
+  profileChar: string | null;
 }
 
 export class Match {
@@ -77,6 +104,15 @@ export class Match {
   private pidN = 0;
   /** Timpul ultimei activități (s de server) — partidele goale se șterg. */
   emptySince = -1;
+  /** Ultima generație pentru care s-au acordat recompensele (o singură dată per expediție). */
+  settledGen = -1;
+  /** Acordările generației curente, per pid (retrimise la reconectare / pe transport cu pierderi). */
+  grants = new Map<string, RewardMsg>();
+  series: SeriesState = defaultSeries();
+  /** Pauza de pradă rămasă (s) înaintea expediției următoare a seriei; <0 = fără pauză. */
+  pauseLeft = -1;
+  seriesSent = '';
+  resendT = 0;
 
   constructor(public code: string, public solo: boolean, private seedFn: () => number) {
     this.world = new World(this.seedFn(), { players: [] as { id: string; name: string }[] });
@@ -89,16 +125,22 @@ export class Match {
 
   nextPid() { return 'P' + (++this.pidN); }
 
-  /** World nou cu aceiași jucători (restart după victorie/înfrângere). */
+  /** World nou cu aceiași jucători (restart după victorie/înfrângere). Loadout-ul se reia din profil la fiecare expediție. */
   restart() {
     const list = [...this.members].sort((a, b) => (this.world.player(a.pid)?.slot ?? 9) - (this.world.player(b.pid)?.slot ?? 9));
-    this.world = new World(this.seedFn(), { players: list.map(m => ({ id: m.pid, name: m.name })) });
+    for (const m of list) { const old = this.world.player(m.pid); if (old) m.mode = old.mode; }
+    this.world = new World(this.seedFn(), { players: list.map(m => ({ id: m.pid, name: m.name, loadout: m.loadout })) });
     for (const m of this.members) {
       const p = this.world.player(m.pid);
-      if (p) p.connected = !!m.conn;
+      if (p) {
+        p.connected = !!m.conn;
+        p.botPrefs = { ...m.botPrefs };
+        if (m.mode !== 'manual') this.world.setMode(m.pid, m.mode);
+      }
       m.pending = {};
     }
     this.gen++;
+    this.grants.clear();
   }
 
   collectEvents() {
@@ -117,6 +159,8 @@ export interface GameServerOptions {
   /** Generator aleator pentru coduri (teste deterministe). */
   rand?: () => number;
   log?: (s: string) => void;
+  /** Stocarea profilelor (serverul Node). Fără ea, profilul stă la client și serverul doar acordă recompensele. */
+  profiles?: ProfileStore;
 }
 
 export class GameServer {
@@ -126,8 +170,12 @@ export class GameServer {
   private acc = 0;
   private timer: ReturnType<typeof setInterval> | null = null;
   private lastReal = 0;
+  /** charId → conexiunile abonate la profil (Node). */
+  private subs = new Map<string, Set<Client>>();
 
   constructor(private opts: GameServerOptions = {}) {}
+
+  get profiles() { return this.opts.profiles ?? null; }
 
   private seed = () => (this.opts.seed ? this.opts.seed() : Math.floor(Math.random() * 1e9));
 
@@ -145,7 +193,7 @@ export class GameServer {
 
   /** Înregistrează o conexiune nouă. Transportul apelează receive() pentru fiecare mesaj și close() la final. */
   connect(conn: ServerConn): ClientHandle {
-    const c: Client = { conn, match: null, member: null, sinceSnap: 0, evQueue: [], evPrev: [], schemaSent: new Map(), snapsSent: 0, worldSent: new Map(), closed: false };
+    const c: Client = { conn, match: null, member: null, sinceSnap: 0, evQueue: [], evPrev: [], schemaSent: new Map(), snapsSent: 0, worldSent: new Map(), closed: false, profileChar: null };
     return {
       receive: (msg: unknown) => { if (!c.closed) this.onMessage(c, msg); },
       close: () => this.onClose(c),
@@ -205,6 +253,8 @@ export class GameServer {
       }
       w.step(dt, inputs);
       m.tick++;
+      if (w.over && m.settledGen !== m.gen) this.settle(m);
+      this.tickSeries(m, dt);
       m.collectEvents();
       let base: WireSnapshot | null = null;
       for (const c of m.clients) {
@@ -290,6 +340,7 @@ export class GameServer {
       case 'hello': return this.onHello(c, msg);
       case 'ping': return this.send(c, { t: 'pong', ts: finite(msg.ts) });
     }
+    if (msg.t === 'profile') return this.onProfile(c, msg);
     const m = c.match, mem = c.member;
     if (!m || !mem || mem.conn !== c) return;
     switch (msg.t) {
@@ -323,10 +374,15 @@ export class GameServer {
         if (act && ACT_WHITELIST.includes(fn)) { try { act(m.world, mem.pid, args); } catch { /* argument invalid: ignorat */ } }
         return;
       }
-      case 'profile': return; // rezervat pentru etapa de progres (profil / refugiu)
+      case 'series': return this.onSeries(m, mem, msg);
       case 'restart': {
         // Oricare jucător poate cere restart după final; în timpul luptei doar dacă e singur în partidă.
-        if (m.world.over || m.members.length === 1) this.restartMatch(m);
+        if (!(m.world.over || m.members.length === 1)) return;
+        const s = m.series;
+        if (s.active && m.pauseLeft >= 0) { this.nextInSeries(m); return; } // pauza de pradă: pornește acum
+        if (s.ended) m.series = defaultSeries();
+        else if (s.active) { s.index = Math.min(s.total, s.index + 1); }
+        this.restartMatch(m);
         return;
       }
       case 'debug': return this.onDebug(m, mem, msg.op, msg.arg);
@@ -340,7 +396,10 @@ export class GameServer {
   }
 
   restartMatch(m: Match) {
+    if (m.world.over && m.settledGen !== m.gen) this.settle(m);
+    for (const mem of m.members) this.refreshLoadout(mem);
     m.restart();
+    m.pauseLeft = -1;
     m.world.drainEvents();
     for (const c of m.clients) { c.evQueue = []; c.evPrev = []; c.sinceSnap = 99; c.schemaSent.clear(); c.worldSent.clear(); }
     this.opts.log?.(`restart ${m.code} (gen ${m.gen})`);
@@ -360,6 +419,18 @@ export class GameServer {
     } else {
       m = this.createMatch(msg.mode === 'create' ? msg.code : undefined, msg.mode === 'solo');
     }
+    // Ce aduce personajul: Node citește profilul din stocare; altfel rezumatul trimis de client.
+    let loadout: PlayerLoadout = { permanentRunes: [], gear: { ...NO_GEAR }, level: 1 };
+    let botPrefs: BotPrefs = { ...DEFAULT_BOT_PREFS };
+    const store = this.opts.profiles;
+    if (store) {
+      const prof = this.loadProfile(charId, name);
+      loadout = loadoutOf(prof); botPrefs = { ...prof.botPrefs };
+      this.subscribe(c, charId);
+    } else {
+      const pf = sanitizeSummary(msg.pf);
+      if (pf) { loadout = loadoutFromSummary(pf); botPrefs = pf.prefs; }
+    }
     let mem = m.members.find(x => x.charId === charId);
     if (mem) {
       // Reconectare: același erou. O conexiune veche a aceluiași personaj e înlocuită.
@@ -372,10 +443,11 @@ export class GameServer {
       }
       mem = {
         pid: m.nextPid(), charId, name, conn: null, leftAt: 0, move: { x: 0, y: 0 }, aim: { x: 0, y: 0 },
-        lastSeq: 0, counters: {}, pending: {}, flags: {},
+        lastSeq: 0, counters: {}, pending: {}, flags: {}, loadout, botPrefs, mode: 'manual',
       };
       m.members.push(mem);
-      if (m.world.over) this.restartMatch(m); else m.world.addPlayer(mem.pid, name);
+      if (m.world.over) this.restartMatch(m);
+      else { const p = m.world.addPlayer(mem.pid, name, loadout); p.botPrefs = { ...botPrefs }; }
       this.opts.log?.(`${name} a intrat în ${m.code} ca ${mem.pid}`);
     }
     // Contoarele clientului încep de la 0 la fiecare conexiune nouă.
@@ -386,11 +458,18 @@ export class GameServer {
     m.clients.add(c);
     c.sinceSnap = 99; // primul snapshot imediat la tick-ul următor
     this.send(c, { t: 'welcome', pid: mem.pid, code: m.code, slot: p.slot, solo: m.solo });
+    if (store) this.send(c, { t: 'profile', p: this.loadProfile(charId, name) });
+    // Recompensa expediției încheiate se retrimite (deja aplicată: fără a doua sărbătorire).
+    const g = m.grants.get(mem.pid);
+    if (g) this.send(c, g.notice ? { ...g, notice: { ...g.notice, applied: false, levelsGained: 0 } } : g);
+    m.seriesSent = '';
+    this.send(c, { t: 'series', s: m.series });
   }
 
   private detach(c: Client) {
     const m = c.match, mem = c.member;
     c.closed = true;
+    this.unsubscribe(c);
     if (!m) return;
     m.clients.delete(c);
     if (mem && mem.conn === c) {
@@ -404,6 +483,7 @@ export class GameServer {
   }
 
   private onClose(c: Client) {
+    this.unsubscribe(c);
     if (c.closed && !c.match) return;
     this.detach(c);
   }
@@ -411,6 +491,8 @@ export class GameServer {
   private dropMember(m: Match, mem: Member) {
     m.members = m.members.filter(x => x !== mem);
     m.world.removePlayer(mem.pid);
+    delete m.series.accepted[mem.pid];
+    this.checkSeriesAccepted(m);
     this.opts.log?.(`${mem.name} (${mem.pid}) a părăsit ${m.code}`);
     if (!m.members.length) m.emptySince = this.time;
   }
