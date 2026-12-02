@@ -263,7 +263,7 @@ export class Hud {
 
     // Cameră, poartă, mod.
     const dg = w.dungeon;
-    this.set('room-name', dg && !w.over ? `Camera ${dg.roomIndex + 1} din ${dg.roomCount} — ${dg.roomName}` : '');
+    this.set('room-name', dg && !w.over && !boss ? `Camera ${dg.roomIndex + 1} din ${dg.roomCount} — ${dg.roomName}` : '');
     let gm = '';
     if (dg && dg.gateOpen && !w.over) {
       const mine = !dg.waiting.includes(lp.id);

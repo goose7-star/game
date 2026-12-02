@@ -349,9 +349,9 @@ function drawRectRoom(g: G, geom: RoomGeom, hw: number, hh: number, kind: RoomKi
       for (let i = 0; i < 6; i++) { pts.push({ x, y }); x += (hash(k, i + 5) - 0.5) * 110; y += (hash(k, i + 9) - 0.3) * 70; x = c(x, hw - 40); y = c(y, hh - 40); }
       cur.seams.push(pts);
       const sp = pts.map(p => S(p.x, p.y));
-      g.lineStyle(9, 0x0c0908, 0.9); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
-      g.lineStyle(4, 0x6e2f10, 1); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
-      g.lineStyle(2, PAL.lava, 0.8); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
+      g.lineStyle(7, 0x0c0908, 0.55); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
+      g.lineStyle(3, 0x6e2f10, 0.6); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
+      g.lineStyle(1.5, PAL.lava, 0.45); g.beginPath(); sp.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath();
     }
   }
 

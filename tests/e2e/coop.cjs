@@ -172,8 +172,8 @@ function staticServer(dir, port) {
     await sleep(300);
     const mid = { x: (a1.x + b1.x) / 2, y: (a1.y + b1.y) / 2 };
     await A.evaluate(m => window.__game.debug.spawn('grunt', m.x, m.y, true), mid);
-    await waitFor(A, () => window.__game.world.enemies.some(e => e.kind === 'grunt'));
-    const enemyId = (await state(A)).enemies.find(e => e.kind === 'grunt').id;
+    await waitFor(A, () => window.__game.world.enemies.some(e => e.kind === 'grunt' && e.maxHp >= 400));
+    const enemyId = (await state(A)).enemies.find(e => e.kind === 'grunt' && e.maxHp >= 400).id;
     await waitFor(B, id => !!window.__game.world.enemyById(id), enemyId);
     const [nearA, nearB] = await Promise.all([approachAndHit(A, enemyId), approachAndHit(B, enemyId)]);
     await sleep(1200);
@@ -230,8 +230,8 @@ function staticServer(dir, port) {
     await H.evaluate(() => { const d = window.__game.debug; d.god('all'); d.clear(); });
     await sleep(300);
     await H.evaluate(p => window.__game.debug.spawn('grunt', p.x + 90, p.y, true), g1);
-    await waitFor(G, () => window.__game.world.enemies.some(e => e.kind === 'grunt'));
-    const eid = (await state(G)).enemies.find(e => e.kind === 'grunt').id;
+    await waitFor(G, () => window.__game.world.enemies.some(e => e.kind === 'grunt' && e.maxHp >= 400));
+    const eid = (await state(G)).enemies.find(e => e.kind === 'grunt' && e.maxHp >= 400).id;
     await approachAndHit(G, eid, 4);
     await sleep(1500);
     sh = await state(H); sg = await state(G);
