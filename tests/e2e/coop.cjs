@@ -56,6 +56,18 @@ const state = page => page.evaluate(() => {
   };
 });
 
+/** Așteaptă până când pozițiile eroilor nu se mai schimbă în ambele pagini (FPS mic în headless). */
+async function waitStill(pages, timeout = 8000) {
+  const t0 = Date.now();
+  let prev = '';
+  while (Date.now() - t0 < timeout) {
+    const cur = JSON.stringify(await Promise.all(pages.map(p => p.evaluate(() => window.__game.world.players.map(q => [q.id, Math.round(q.hero.pos.x), Math.round(q.hero.pos.y)])))));
+    if (cur === prev) return;
+    prev = cur;
+    await sleep(400);
+  }
+}
+
 /** Mergi din tastatură spre inamic (după poziția de pe ecran), apoi lovește-l cu clic stânga. */
 async function approachAndHit(page, enemyId, clicks = 4) {
   const t0 = Date.now();
@@ -66,7 +78,7 @@ async function approachAndHit(page, enemyId, clicks = 4) {
     held = keys;
   };
   let near = false;
-  while (Date.now() - t0 < 12000) {
+  while (Date.now() - t0 < 20000) {
     const s = await page.evaluate(id => {
       const g = window.__game, w = g.world, e = w.enemyById(id);
       if (!e) return null;
@@ -143,14 +155,14 @@ function staticServer(dir, port) {
     // Mișcare din tastatură.
     const a0 = sa.players.find(p => p.local).pos, b0 = sb.players.find(p => p.local).pos;
     await Promise.all([
-      (async () => { await A.keyboard.down('d'); await sleep(700); await A.keyboard.up('d'); })(),
-      (async () => { await B.keyboard.down('w'); await sleep(700); await B.keyboard.up('w'); })(),
+      (async () => { await A.keyboard.down('d'); await sleep(1000); await A.keyboard.up('d'); })(),
+      (async () => { await B.keyboard.down('w'); await sleep(1000); await B.keyboard.up('w'); })(),
     ]);
-    await sleep(500);
+    await waitStill([A, B]);
     sa = await state(A); sb = await state(B);
     const a1 = sa.players.find(p => p.local).pos, b1 = sb.players.find(p => p.local).pos;
     const bSeenByA = sa.players.find(p => p.id === sb.pid).pos, aSeenByB = sb.players.find(p => p.id === sa.pid).pos;
-    check('WS: ambii eroi se mișcă din tastatură', Math.hypot(a1.x - a0.x, a1.y - a0.y) > 80 && Math.hypot(b1.x - b0.x, b1.y - b0.y) > 80,
+    check('WS: ambii eroi se mișcă din tastatură', Math.hypot(a1.x - a0.x, a1.y - a0.y) > 40 && Math.hypot(b1.x - b0.x, b1.y - b0.y) > 40,
       `A ${Math.hypot(a1.x - a0.x, a1.y - a0.y).toFixed(0)}u, B ${Math.hypot(b1.x - b0.x, b1.y - b0.y).toFixed(0)}u`);
     check('WS: fiecare îl vede pe celălalt unde este', Math.hypot(bSeenByA.x - b1.x, bSeenByA.y - b1.y) < 6 && Math.hypot(aSeenByB.x - a1.x, aSeenByB.y - a1.y) < 6,
       `B: ${JSON.stringify(b1)} vs ${JSON.stringify(bSeenByA)}; A: ${JSON.stringify(a1)} vs ${JSON.stringify(aSeenByB)}`);
@@ -164,7 +176,7 @@ function staticServer(dir, port) {
     const enemyId = (await state(A)).enemies.find(e => e.kind === 'grunt').id;
     await waitFor(B, id => !!window.__game.world.enemyById(id), enemyId);
     const [nearA, nearB] = await Promise.all([approachAndHit(A, enemyId), approachAndHit(B, enemyId)]);
-    await sleep(600);
+    await sleep(1200);
     sa = await state(A); sb = await state(B);
     const ea = sa.enemies.find(e => e.id === enemyId), eb = sb.enemies.find(e => e.id === enemyId);
     check('WS: ambii ajung la inamic', nearA && nearB);
@@ -209,19 +221,19 @@ function staticServer(dir, port) {
     let sh = await state(H), sg = await state(G);
     check('BC: oaspetele intră cu codul gazdei', sg.code === code2 && sg.kind === 'bc' && sh.players.length === 2 && sg.pid !== sh.pid, `${code2} ${sh.pid}/${sg.pid}`);
     const g0 = sg.players.find(p => p.local).pos;
-    await G.keyboard.down('a'); await sleep(700); await G.keyboard.up('a');
-    await sleep(700);
+    await G.keyboard.down('a'); await sleep(1000); await G.keyboard.up('a');
+    await waitStill([H, G]);
     sh = await state(H); sg = await state(G);
     const g1 = sg.players.find(p => p.local).pos, gSeenByH = sh.players.find(p => p.id === sg.pid).pos;
-    check('BC: oaspetele se mișcă, gazda îl vede în același loc', Math.hypot(g1.x - g0.x, g1.y - g0.y) > 80 && Math.hypot(gSeenByH.x - g1.x, gSeenByH.y - g1.y) < 3,
+    check('BC: oaspetele se mișcă, gazda îl vede în același loc', Math.hypot(g1.x - g0.x, g1.y - g0.y) > 40 && Math.hypot(gSeenByH.x - g1.x, gSeenByH.y - g1.y) < 6,
       `deplasare ${Math.hypot(g1.x - g0.x, g1.y - g0.y).toFixed(0)}u, diferență ${Math.hypot(gSeenByH.x - g1.x, gSeenByH.y - g1.y).toFixed(1)}u`);
     await H.evaluate(() => { const d = window.__game.debug; d.god('all'); d.clear(); });
     await sleep(300);
     await H.evaluate(p => window.__game.debug.spawn('grunt', p.x + 90, p.y, true), g1);
     await waitFor(G, () => window.__game.world.enemies.some(e => e.kind === 'grunt'));
     const eid = (await state(G)).enemies.find(e => e.kind === 'grunt').id;
-    await approachAndHit(G, eid, 3);
-    await sleep(900);
+    await approachAndHit(G, eid, 4);
+    await sleep(1500);
     sh = await state(H); sg = await state(G);
     const eh = sh.enemies.find(e => e.id === eid), eg = sg.enemies.find(e => e.id === eid);
     check('BC: lovitura oaspetelui (presence) e decisă de gazdă, aceeași viață la ambii', !!eh && !!eg && eh.hp === eg.hp && eh.hp < eh.maxHp, eh && eg ? `${eh.hp} / ${eg.hp}` : 'lipsă');

@@ -22,7 +22,7 @@ const STATS: Record<EnemyKind, { hp: number; radius: number; light: boolean }> =
   dummy: { hp: 26, radius: 20, light: false },
   grunt: { hp: 30, radius: 17, light: true },
   riveter: { hp: 26, radius: 17, light: true },
-  boss: { hp: 600, radius: 46, light: false },
+  boss: { hp: 5000, radius: 46, light: false },
 };
 
 export function makeEnemy(w: World, kind: EnemyKind, pos: Vec): Enemy {

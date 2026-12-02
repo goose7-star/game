@@ -31,6 +31,8 @@ export interface SpawnGroup {
   n: number;
   /** Puncte de apariție (ciclate) sau 'edge' = marginea arenei circulare, departe de eroi. */
   at: Vec[] | 'edge';
+  /** Numărul valului (1..): folosit de supapele cu `unlockWave`. */
+  wave?: number;
 }
 
 export interface FixedDef {
@@ -41,6 +43,8 @@ export interface FixedDef {
   hp: number;
   /** 'valve' = supapă (obiectiv în Cuptoare), 'dummy' = manechin de tutorial. */
   role: 'valve' | 'dummy';
+  /** Supapa e blocată (nu primește daune, ai.locked=1) până când valul cu acest număr (și cele dinaintea lui) a apărut și a fost învins. */
+  unlockWave?: number;
 }
 
 export interface JetDef {

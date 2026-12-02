@@ -1,4 +1,4 @@
-// Prima expediție: „Turnătoria Clopotului” (~7–9 minute): Sala Lanțurilor → Cuptoarele → Altarul Runelor → Camera Clopotului.
+// Prima expediție: „Turnătoria Clopotului” (~5–8 minute pentru un om; botul perfect ~3 minute): Sala Lanțurilor → Cuptoarele → Altarul Runelor → Camera Clopotului.
 import { bellArenaGeom, type RoomGeom } from '../geom';
 import type { DungeonDef, JetDef, NavNode, RoomDef } from './types';
 
@@ -48,6 +48,9 @@ const chains: RoomDef = {
     { t: 0, kind: 'grunt', n: 3, at: [{ x: 690, y: -200 }, { x: 690, y: 0 }, { x: 690, y: 200 }] },
     { t: 9, kind: 'grunt', n: 3, at: [{ x: 690, y: -220 }, { x: 690, y: 220 }] },
     { t: 19, kind: 'grunt', n: 2, at: [{ x: 690, y: 0 }] },
+    { t: 30, kind: 'grunt', n: 2, at: [{ x: 690, y: -160 }, { x: 690, y: 160 }] },
+    { t: 31.5, kind: 'riveter', n: 1, at: [{ x: 690, y: 0 }] },
+    { t: 42, kind: 'grunt', n: 3, at: [{ x: 690, y: -200 }, { x: 690, y: 0 }, { x: 690, y: 200 }] },
   ],
   nav: nodes(
     { id: 'start', pos: { x: -640, y: 0 }, tag: 'start', next: ['dummies'] },
@@ -65,17 +68,19 @@ const furnaces: RoomDef = {
   gate: { pos: { x: 640, y: -80 }, radius: 90 },
   objective: { kind: 'valves', text: 'Distruge cele 3 supape', count: 3 },
   fixed: [
-    { kind: 'dummy', pos: { x: -200, y: 80 }, returnOnly: false, hp: 70, role: 'valve' },
-    { kind: 'dummy', pos: { x: 0, y: -170 }, returnOnly: false, hp: 70, role: 'valve' },
-    { kind: 'dummy', pos: { x: 470, y: 120 }, returnOnly: false, hp: 70, role: 'valve' },
+    { kind: 'dummy', pos: { x: -200, y: 80 }, returnOnly: false, hp: 70, role: 'valve', unlockWave: 1 },
+    { kind: 'dummy', pos: { x: 0, y: -170 }, returnOnly: false, hp: 90, role: 'valve', unlockWave: 2 },
+    { kind: 'dummy', pos: { x: 470, y: 120 }, returnOnly: false, hp: 110, role: 'valve', unlockWave: 4 },
   ],
   groupsStart: 'enter',
   groups: [
-    { t: 3, kind: 'grunt', n: 2, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
-    { t: 4, kind: 'riveter', n: 1, at: [{ x: 600, y: 300 }] },
-    { t: 17, kind: 'grunt', n: 2, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
-    { t: 18, kind: 'riveter', n: 2, at: [{ x: 600, y: 300 }, { x: -560, y: 300 }] },
-    { t: 34, kind: 'grunt', n: 3, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
+    { t: 3, wave: 1, kind: 'grunt', n: 2, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
+    { t: 4, wave: 1, kind: 'riveter', n: 1, at: [{ x: 600, y: 300 }] },
+    { t: 20, wave: 2, kind: 'grunt', n: 2, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
+    { t: 21, wave: 2, kind: 'riveter', n: 2, at: [{ x: 600, y: 300 }, { x: -560, y: 300 }] },
+    { t: 38, wave: 3, kind: 'grunt', n: 3, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
+    { t: 52, wave: 4, kind: 'grunt', n: 2, at: [{ x: 560, y: 340 }, { x: -520, y: 340 }] },
+    { t: 53, wave: 4, kind: 'riveter', n: 2, at: [{ x: 600, y: 300 }, { x: -560, y: 300 }] },
   ],
   jetGrace: 4,
   jetCycle: { idle: 1.8, warn: 1.0, fire: 1.2 },
@@ -128,7 +133,7 @@ const bell: RoomDef = {
 
 export const FOUNDRY: DungeonDef = {
   id: 'foundry', name: 'Turnătoria Clopotului',
-  scaling: { enemyCountPerExtra: 0.4, enemyHpPerExtra: 0.2, bossHpPerExtra: 0.6 },
+  scaling: { enemyCountPerExtra: 0.4, enemyHpPerExtra: 0.2, bossHpPerExtra: 0.9 },
   rooms: [chains, furnaces, altar, bell],
 };
 

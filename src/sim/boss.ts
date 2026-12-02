@@ -30,11 +30,30 @@ export const BOSS = {
   shardWarn: 1.2, shardImpact: 0.35, shardRadius: 62, shardDamage: 22, shardRecover: 2.0, shardBase: 5,
   phase2Hp: 0.5, addsMin: 2, addsMax: 3,
   crackedBellRadius: 54,
+  /** Plafoane de daune pe fază: sub prag viața nu coboară până nu s-a încheiat secvența fazei (crăparea; un ciclu complet al fazei 2). */
+  phase1Floor: 0.5, phase2Floor: 0.12, phase2Attacks: 3, minFloorHp: 90,
 } as const;
 
 export function initBoss(e: Enemy) {
   e.state = 'spawn';
-  e.ai = { cycle: 0, phase2: 0, cracked: 0, crackNext: 0, sawSlam: 0, sawBell: 0, sawShard: 0, sawBell2: 0, dx: 1, dy: 0 };
+  e.ai = { cycle: 0, p2n: 0, phase2: 0, cracked: 0, crackNext: 0, sawSlam: 0, sawBell: 0, sawShard: 0, sawBell2: 0, dx: 1, dy: 0 };
+}
+
+/** Încheie un atac: următorul din ciclu; în faza 2 numără atacurile (pentru plafonul de viață). */
+function endAttack(A: Record<string, number>) {
+  A.cycle++;
+  if (A.cracked) A.p2n++;
+}
+
+/**
+ * Plafonul de daune: până la crăpare Turnătorul nu coboară sub 50%; după crăpare nu coboară sub ~12% până nu a făcut
+ * un ciclu complet al fazei 2 (ploaie de cioburi, clopot dublu, lovitură). Se aplică la fiecare pas (loviturile unui cadru sunt mici).
+ */
+export function bossFloor(e: Enemy): number {
+  const A = e.ai;
+  if (!A.cracked) return Math.max(BOSS.minFloorHp, Math.floor(e.maxHp * BOSS.phase1Floor));
+  if (A.p2n < BOSS.phase2Attacks) return Math.max(BOSS.minFloorHp, Math.ceil(e.maxHp * BOSS.phase2Floor));
+  return 0;
 }
 
 function setSt(e: Enemy, s: string) { e.state = s; e.stateT = 0; }
@@ -148,6 +167,7 @@ export function updateShards(w: World, dt: number) {
 export function updateBoss(w: World, e: Enemy, dt: number) {
   const h = w.hero;
   const A = e.ai;
+  if (e.alive) { const f = bossFloor(e); if (f > 0 && e.hp < f) e.hp = f; }
   if (!A.phase2 && e.hp <= e.maxHp * BOSS.phase2Hp) {
     A.phase2 = 1;
     A.crackNext = 1;
@@ -206,7 +226,7 @@ export function updateBoss(w: World, e: Enemy, dt: number) {
         e.telegraph = null;
         setSt(e, 'slamRecover');
         e.vulnerable = true;
-        A.cycle++;
+        endAttack(A);
       }
       break;
     }
@@ -276,7 +296,7 @@ export function updateBoss(w: World, e: Enemy, dt: number) {
         setSt(e, 'stunned');
         e.ai.stunLen = BOSS.stunTime;
         e.vulnerable = true;
-        A.cycle++;
+        endAttack(A);
       }
       break;
     }
@@ -291,7 +311,7 @@ export function updateBoss(w: World, e: Enemy, dt: number) {
         setSt(e, 'stunned');
         e.ai.stunLen = BOSS.stunTime;
         e.vulnerable = true;
-        A.cycle++;
+        endAttack(A);
       }
       break;
     }
@@ -301,7 +321,7 @@ export function updateBoss(w: World, e: Enemy, dt: number) {
       if (e.stateT >= BOSS.shardWarn + BOSS.shardImpact) {
         setSt(e, 'shardRecover');
         e.vulnerable = true;
-        A.cycle++;
+        endAttack(A);
       }
       break;
     }

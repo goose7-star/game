@@ -73,7 +73,7 @@ export default async function (t: any) {
     const dm = w.enemies.filter(e => e.kind === 'dummy');
     check('Lanțuri: coridor rect lung cu spațiu lateral', g.shape.type === 'rect' && g.shape.hw >= 700 && g.shape.hh >= 250 && g.shape.hw > g.shape.hh * 2);
     check('Lanțuri: 3 manechine returnOnly la început, fără Zgură încă', dm.length === 3 && dm.every(e => e.returnOnly) && !w.enemies.some(e => e.kind === 'grunt'));
-    check('Lanțuri: eroul apare la intrare, obiectiv „Curăță sala” 0/…', w.hero.pos.x < -500 && D(w).objective === 'Curăță sala' && D(w).progress.cur === 0 && D(w).progress.max === 3 + 8);
+    check('Lanțuri: eroul apare la intrare, obiectiv „Curăță sala” 0/…', w.hero.pos.x < -500 && D(w).objective === 'Curăță sala' && D(w).progress.cur === 0 && D(w).progress.max === 3 + 14);
     check('Lanțuri: poarta închisă, în capătul opus', !D(w).gateOpen && D(w).gatePos!.x > 600);
     for (const e of dm) damageEnemy(w, e, 999, 'return');
     run(w, 1);
@@ -379,14 +379,14 @@ export default async function (t: any) {
   {
     const s = new World(81), d = duo(81);
     s.debugSkipTo('boss'); d.debugSkipTo('boss');
-    check('Scalare: Turnătorul are ×1.6 viață în duo', bossOf(s).maxHp === 600 && bossOf(d).maxHp === 960, `${bossOf(s).maxHp}/${bossOf(d).maxHp}`);
+    check('Scalare: Turnătorul are ×1.9 viață în duo (5000 → 9500)', bossOf(s).maxHp === 5000 && bossOf(d).maxHp === 9500, `${bossOf(s).maxHp}/${bossOf(d).maxHp}`);
     s.debugSkipTo('furnaces'); d.debugSkipTo('furnaces');
     run(s, 6, () => input()); run(d, 6, () => input());
     const total = (w: World) => w.director.rt.totalGroup;
     check('Scalare: ~+40% inamici în duo (grupurile planificate)', total(d) > total(s) && Math.abs(total(d) / total(s) - 1.4) < 0.2, `solo=${total(s)} duo=${total(d)}`);
     const gHp = (w: World) => w.enemies.find(e => e.kind === 'grunt')?.maxHp;
     check('Scalare: Zgurile au +20% viață în duo', gHp(s) === 30 && gHp(d) === 36, `${gHp(s)}/${gHp(d)}`);
-    check('Scalare: view.scale expune factorii', D(d).scale.players === 2 && D(d).scale.bossHpMul === 1.6 && D(s).scale.players === 1);
+    check('Scalare: view.scale expune factorii', D(d).scale.players === 2 && D(d).scale.bossHpMul === 1.9 && D(s).scale.players === 1);
     d.player('B')!.connected = false;
     check('Scalare: contează doar jucătorii conectați', D(d).scale.players === 2 /* view-ul se reîmprospătează la pas */);
     d.step(DT, {});
@@ -510,6 +510,48 @@ export default async function (t: any) {
     const p1 = { ...g.pos };
     run(w, 0.5);
     check('Inamic agățat (hooked) nu e mutat de AI', g.pos.x === p1.x && g.pos.y === p1.y);
+  }
+  // ───────── Echilibrare: altar cu Sigiliu, plafoane de viață ale bossului, supape blocate, durata cu botul ─────────
+  {
+    const mk = () => { const w = new World(33, { players: [{ id: 'A', name: 'A' }] }); w.debugSkipTo('altar'); return w; };
+    const w = mk();
+    const tg = w.enemies.find(e => e.ai.target)!;
+    w.hero.pos = { x: 0, y: -100 }; run(w, 0.2);
+    chooseRune(w, 'A', 'explosive_seal');
+    // tick 'ember' fără sigiliu pe țintă (dâra suliței) nu contează
+    damageEnemy(w, tg, 5, 'ember'); w.hitstop = 0; run(w, 0.2);
+    check('Altar: tick ember fără Sigiliu pe țintă nu deschide poarta', !D(w).gateOpen);
+    w.hazards.push({ kind: 'seal', pos: { ...tg.pos }, radius: 70, life: 3, maxLife: 4, owner: 'A', explosive: false, dmgMul: 1, tickCd: 0.4, ext: 0 });
+    damageEnemy(w, tg, 5, 'ember'); w.hitstop = 0; run(w, 0.2);
+    check('Altar: tick ember al Sigiliului pe țintă numără ca lovit cu magia', D(w).gateOpen);
+  }
+  {
+    const w = new World(34); w.debugSkipTo('boss');
+    const b = bossOf(w);
+    for (let i = 0; i < 400; i++) { w.step(DT, input({ aim: { x: 0, y: 0 } })); w.hero.hp = w.hero.maxHp; w.hero.invuln = 10; b.vulnerable && damageEnemy(w, b, 400, 'melee'); w.hitstop = 0; if (!b.alive) break; }
+    w.step(DT, input({ aim: { x: 0, y: 0 } }));
+    check('Boss: nu coboară sub 50% până nu crapă clopotul (plafon pe fază 1)', b.alive && b.ai.phase2 === 1 && (b.hp >= b.maxHp * 0.5 - 1) , `hp=${b.hp}/${b.maxHp} cracked=${b.ai.cracked}`);
+    let cracked = false;
+    for (let i = 0; i < 60 * 40 && b.alive; i++) {
+      w.step(DT, input({ aim: { x: 0, y: 0 } })); w.hero.hp = w.hero.maxHp; w.hero.invuln = 10; damageEnemy(w, b, 30, 'melee'); w.hitstop = 0;
+      if (b.ai.cracked) cracked = true;
+      if (cracked && b.ai.p2n < 3) { if (!b.alive) break; }
+    }
+    check('Boss: după crăpare nu moare până nu a făcut un ciclu complet al fazei 2 (3 atacuri)', b.ai.p2n >= 3 || !b.alive, `p2n=${b.ai.p2n} hp=${b.hp}`);
+    check('Boss: moare totuși după ciclul fazei 2', !b.alive && b.ai.p2n >= 3, `p2n=${b.ai.p2n}`);
+  }
+  {
+    const w = new World(35); w.debugSkipTo('furnaces');
+    const valves = w.enemies.filter(e => e.ai.valve);
+    for (const v of valves) damageEnemy(w, v, 60, 'melee');
+    run(w, 0.1);
+    check('Cuptoare: supapele sunt blocate până după primul val', valves.every(v => v.alive && v.ai.locked === 1) && D(w).progress.cur === 0);
+  }
+  {
+    const { measure } = await import('./measure_nyx');
+    const r = measure(1, ['p1']);
+    check('Echilibru (bot perfect, solo): expediție ≥ 3 min, boss ≥ 60 s, faza 2 atinsă', r.phase === 'victory' && r.total >= 180 && r.dur.bell >= 60 && r.p2 > 0,
+      `total=${r.total.toFixed(0)}s boss=${r.dur.bell.toFixed(0)}s faza2@${r.p2.toFixed(0)}s`);
   }
   void clearEnemies;
 }

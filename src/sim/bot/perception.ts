@@ -26,7 +26,7 @@ export function enemyName(e: Enemy): string {
 }
 
 /** Inamic care poate fi atacat (ținta de antrenament a altarului e exclusă). */
-export const attackable = (e: Enemy) => e.alive && !e.ai.target;
+export const attackable = (e: Enemy) => e.alive && !e.ai.target && !e.ai.locked;
 export const isThreat = (e: Enemy) => e.alive && (e.kind === 'grunt' || e.kind === 'riveter' || e.kind === 'boss');
 
 /** Alege o țintă după preferință dintr-o listă. */

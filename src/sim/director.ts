@@ -29,7 +29,7 @@ export const DIR = {
 export const RUNE_NAMES: Record<RuneId, string> = { chain_bolt: 'Fulger în lanț', explosive_seal: 'Jar exploziv' };
 const ALL_RUNES: RuneId[] = ['chain_bolt', 'explosive_seal'];
 
-interface QItem { t: number; kind: 'grunt' | 'riveter'; pos: Vec }
+interface QItem { t: number; kind: 'grunt' | 'riveter'; pos: Vec; wave: number }
 
 /** Starea expusă UI-ului și botului (obiect stabil, actualizat pe loc la fiecare pas). */
 export interface DungeonView {
@@ -176,6 +176,7 @@ function enterRoom(w: World, d: DirectorState, idx: number, first = false) {
     e.returnOnly = f.returnOnly;
     e.hp = e.maxHp = f.hp;
     e.ai.valve = f.role === 'valve' ? 1 : 0;
+    if (f.unlockWave) { e.ai.locked = 1; e.ai.unlockWave = f.unlockWave; }
     rt.fixedIds.push(e.id);
   }
   // Jeturile de foc.
@@ -246,7 +247,7 @@ function scheduleGroups(w: World, d: DirectorState, delay = 0) {
         const b = g.at[i % g.at.length];
         pos = { x: b.x + (w.rng() - 0.5) * 40, y: b.y + (w.rng() - 0.5) * 40 };
       }
-      d.queue.push({ t: g.t + i * 0.45, kind: g.kind, pos });
+      d.queue.push({ t: g.t + i * 0.45, kind: g.kind, pos, wave: g.wave ?? 0 });
     }
   }
   rt.totalGroup = total;
@@ -305,6 +306,15 @@ function updateObjective(w: World, d: DirectorState, dt: number) {
       break;
     }
     case 'valves': {
+      // Supapele cu unlockWave rămân blocate (hp refăcut, ai.locked=1) până când valul lor a apărut și a fost învins.
+      for (const e of fixed) {
+        if (!e.ai.locked) continue;
+        const wv = e.ai.unlockWave;
+        if (rt.stage === 'fight' && !d.queue.some(q => q.wave <= wv) && groupAlive(w) === 0) {
+          e.ai.locked = 0;
+          w.emit({ type: 'message', text: 'O supapă a cedat în fața loviturilor: poți s-o spargi.', duration: 3 });
+        } else e.hp = e.maxHp;
+      }
       const dead = fixedTotal - fixed.length;
       max = obj.count;
       cur = Math.min(dead, max);
@@ -345,7 +355,7 @@ function updateObjective(w: World, d: DirectorState, dt: number) {
       let i = rt.evRef ? ev.indexOf(rt.evRef as never) + 1 : 0;
       for (; i < ev.length; i++) {
         const e = ev[i];
-        if (e.type === 'hit' && tg && e.enemyId === tg.id && (e.source === 'bolt' || e.source === 'seal') && e.pid) {
+        if (e.type === 'hit' && tg && e.enemyId === tg.id && (e.source === 'bolt' || e.source === 'seal' || (e.source === 'ember' && sealOnTarget(w, e.pid ?? '', tg))) && e.pid) {
           if (!rt.hit[e.pid]) { rt.hit[e.pid] = true; msg(w, `${w.player(e.pid)?.name ?? 'Cineva'} a lovit ținta.`, 2); }
         }
       }
@@ -396,6 +406,11 @@ function updateObjective(w: World, d: DirectorState, dt: number) {
     w.emit({ type: 'gateOpen', roomId: room.id, pos: copy(room.gate.pos) });
     msg(w, 'Poarta s-a deschis. Treceți toți prin ea.', 4);
   }
+}
+
+/** Tick-urile Sigiliului au source 'ember': contează ca „lovit cu magia” dacă un hazard 'seal' al jucătorului atinge ținta. */
+function sealOnTarget(w: World, pid: string, tg: Enemy): boolean {
+  return w.hazards.some(hz => hz.kind === 'seal' && hz.owner === pid && dist(hz.pos, tg.pos) <= hz.radius + tg.radius);
 }
 
 function spawnBoss(w: World, d: DirectorState, boss2 = false) {

@@ -115,10 +115,11 @@ export class GameScene extends Phaser.Scene {
     const w = this.view;
     this.badgeT -= dt;
     if (this.badgeT <= 0) {
-      this.badgeT = 0.25;
+      this.badgeT = 0.2;
       this.badge.update(this.started ? s : null);
       // „Reia partida” după reîncărcare: ținem minte partida cât timp jucăm.
-      if (this.started && s && !s.solo && s.status === 'playing' && (this.rememberT -= 0.25) <= 0) { this.rememberT = 3; rememberMatch(s.code); }
+      const now = Date.now();
+      if (this.started && s && !s.solo && s.status === 'playing' && now - this.rememberT > 3000) { this.rememberT = now; rememberMatch(s.code); }
     }
     for (const k of this.input2.takeUiPresses()) this.handleKey(k);
     if (!s || !w) return;
