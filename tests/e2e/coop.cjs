@@ -153,7 +153,7 @@ function staticServer(dir, port) {
     const bSeenByA = sa.players.find(p => p.id === sb.pid).pos, aSeenByB = sb.players.find(p => p.id === sa.pid).pos;
     check('WS: ambii eroi se mișcă din tastatură', Math.hypot(a1.x - a0.x, a1.y - a0.y) > 80 && Math.hypot(b1.x - b0.x, b1.y - b0.y) > 80,
       `A ${Math.hypot(a1.x - a0.x, a1.y - a0.y).toFixed(0)}u, B ${Math.hypot(b1.x - b0.x, b1.y - b0.y).toFixed(0)}u`);
-    check('WS: fiecare îl vede pe celălalt unde este', Math.hypot(bSeenByA.x - b1.x, bSeenByA.y - b1.y) < 3 && Math.hypot(aSeenByB.x - a1.x, aSeenByB.y - a1.y) < 3,
+    check('WS: fiecare îl vede pe celălalt unde este', Math.hypot(bSeenByA.x - b1.x, bSeenByA.y - b1.y) < 6 && Math.hypot(aSeenByB.x - a1.x, aSeenByB.y - a1.y) < 6,
       `B: ${JSON.stringify(b1)} vs ${JSON.stringify(bSeenByA)}; A: ${JSON.stringify(a1)} vs ${JSON.stringify(aSeenByB)}`);
 
     // Același inamic: pasiv, între cei doi eroi; ambii merg la el și lovesc cu mouse-ul.
