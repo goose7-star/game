@@ -25,7 +25,7 @@ function blob(g: G, x: number, y: number, r: number, col: number, outline = 0x00
   g.fillStyle(col, 1); g.fillCircle(x, y, r);
 }
 
-export interface Pose { x: number; y: number; sx: number; sy: number; flash: boolean; t: number }
+export interface Pose { x: number; y: number; sx: number; sy: number; flash: boolean; t: number; accent?: number; dead?: boolean }
 
 // ---------------------------------------------------------------------------------------------------- Zgură
 export function drawGrunt(g: G, e: Enemy, p: Pose) {
@@ -194,13 +194,15 @@ export function drawBoss(g: G, e: Enemy, p: Pose) {
 // ------------------------------------------------------------------------------------------------------ Erou
 export function drawHero(g: G, h: Hero, p: Pose, time: number, spearHeld: boolean) {
   begin(g, p.x, p.y, p.sx, p.sy);
+  const AC = p.accent ?? PAL.heroAccent;
+  if (p.dead) { g.translateCanvas(0, -6); g.rotateCanvas(-Math.PI / 2 * (sdir(h.facing).x >= 0 ? 1 : -1)); }
   const flash = h.hurtFlash > 0;
   const blink = h.invuln > 0 && h.dashT <= 0 && !flash && Math.floor(time * 18) % 2 === 0;
   const moving = Math.hypot(h.vel.x, h.vel.y) > 30;
   const step = moving ? Math.sin(time * 16) : 0;
   const f = sdir(h.facing);
   const cloak = flash ? 0xff7070 : blink ? 0x35505c : 0x1c2a33;
-  const armor = flash ? 0xffffff : blink ? 0x7d909a : PAL.hero;
+  const armor = p.dead ? 0x5a6468 : flash ? 0xffffff : blink ? 0x7d909a : PAL.hero;
   // Pelerina: în spatele direcției de privire.
   g.fillStyle(0x000000, 1);
   g.beginPath(); g.moveTo(-9, -40); g.lineTo(9, -40); g.lineTo(11 - f.x * 12 + step * 2, -2); g.lineTo(-11 - f.x * 12 - step * 2, -2); g.closePath(); g.fillPath();
@@ -212,13 +214,13 @@ export function drawHero(g: G, h: Hero, p: Pose, time: number, spearHeld: boolea
   // Torso.
   g.fillStyle(0x0a0706, 1); g.fillRoundedRect(-10, -42, 20, 30, 7);
   g.fillStyle(armor, 1); g.fillRoundedRect(-8, -40, 16, 26, 6);
-  g.fillStyle(PAL.heroAccent, 1); g.fillRect(-8, -30, 16, 3);
+  g.fillStyle(AC, 1); g.fillRect(-8, -30, 16, 3);
   // Cap cu cască și vizieră cyan (orientată după privire).
   g.fillStyle(0x0a0706, 1); g.fillCircle(0, -50, 10);
   g.fillStyle(armor, 1); g.fillCircle(0, -50, 8);
-  g.fillStyle(PAL.heroAccent, 1); g.fillRect(-5 + f.x * 3, -52 + f.y * 2, 10, 3);
+  g.fillStyle(AC, 1); g.fillRect(-5 + f.x * 3, -52 + f.y * 2, 10, 3);
   // Eșarfă cyan.
-  g.lineStyle(3, PAL.heroAccent, 1); g.lineBetween(-6, -42, -6 - f.x * 10, -34 + Math.sin(time * 9) * 2);
+  g.lineStyle(3, AC, 1); g.lineBetween(-6, -42, -6 - f.x * 10, -34 + Math.sin(time * 9) * 2);
   void spearHeld;
   end(g);
 }

@@ -63,6 +63,7 @@ export class Hud {
         <div class="row"><span class="small">Suliță</span><span class="chip spear" id="spear-chip"></span></div>
         <div class="row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
       </div>
+      <div id="hud-mate" class="panel-box" style="position:absolute;left:16px;top:176px;width:250px;padding:8px 12px;display:none"></div>
       <div id="hud-top">
         <div id="boss"><div class="nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
         <div id="objective" class="panel-box"></div>
@@ -81,7 +82,7 @@ export class Hud {
       </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    for (const id of ['hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    for (const id of ['hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
     this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
     this.el['b-help'].addEventListener('click', () => this.toggleHelp());
     this.setMuted(false);
@@ -111,7 +112,7 @@ export class Hud {
     this.lastKey = '';
   }
 
-  private hideHud() { for (const k of ['hud-tl', 'hud-top', 'hud-help', 'hud-br']) this.el[k].style.display = 'none'; }
+  private hideHud() { for (const k of ['hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br']) this.el[k].style.display = 'none'; }
 
   showPlaying() {
     this.screen.style.display = 'none'; this.screen.innerHTML = '';
@@ -130,6 +131,11 @@ export class Hud {
   }
 
   confirmRestart() { return true; }
+
+  private localMod(w: World): ModId {
+    const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+    return (w.players.find(q => q.id === lid) ?? w.players[0]).mod;
+  }
 
   private objective(w: World): string {
     const alive = w.enemies.filter(e => e.alive);
@@ -157,14 +163,17 @@ export class Hud {
 
   update(w: World, events: GameEvent[]) {
     const now = performance.now();
+    const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+    const lp = w.players.find(q => q.id === lid) ?? w.players[0];
+    const isMine = (pid?: string) => pid === undefined || pid === lp.id;
     for (const e of events) {
       if (e.type === 'message') { this.el['hud-msg'].textContent = e.text; this.msgUntil = now + e.duration * 1000; }
-      else if (e.type === 'modChosen') { this.curMod = e.mod; try { localStorage.setItem('cdf_lastMod', e.mod); } catch { /* ignorat */ } }
-      else if (e.type === 'heroHurt') { const h = document.getElementById('hurt')!; h.className = 'on'; requestAnimationFrame(() => requestAnimationFrame(() => { h.className = w.hero.hp / w.hero.maxHp < 0.3 ? 'low' : ''; })); }
+      else if (e.type === 'modChosen' && isMine(e.pid)) { this.curMod = e.mod; try { localStorage.setItem('cdf_lastMod', e.mod); } catch { /* ignorat */ } }
+      else if (e.type === 'heroHurt' && isMine(e.pid)) { const h = document.getElementById('hurt')!; h.className = 'on'; requestAnimationFrame(() => requestAnimationFrame(() => { h.className = lp.hero.hp / lp.hero.maxHp < 0.3 ? 'low' : ''; })); }
     }
     this.el['hud-msg'].style.opacity = now < this.msgUntil ? '1' : '0';
 
-    const h = w.hero;
+    const h = lp.hero;
     const hpPct = Math.max(0, h.hp / h.maxHp) * 100;
     (this.el['hp-fill'] as HTMLElement).style.width = hpPct + '%';
     (this.el['hp-ghost'] as HTMLElement).style.width = hpPct + '%';
@@ -177,10 +186,10 @@ export class Hud {
     this.el['dash-bar'].className = 'bar dash' + (ready ? ' ready' : '');
     this.set('dash-n', ready ? '<span style="color:#9ff4ff">gata</span>' : h.dashCd.toFixed(1) + 's');
 
-    const sp = SPEAR[w.spear.state] ?? { t: w.spear.state, cls: '' };
+    const sp = SPEAR[lp.spear.state] ?? { t: lp.spear.state, cls: '' };
     this.set('spear-chip', sp.t);
     this.el['spear-chip'].className = 'chip spear ' + sp.cls;
-    const mod = w.mod;
+    const mod = lp.mod;
     this.set('mod-chip', mod === 'none' ? '— nicio modificare —' : MODS[mod].name);
     this.el['mod-chip'].className = 'chip mod ' + (mod === 'none' ? '' : MODS[mod].cls === 'hook' ? 'hook' : 'ember');
 
@@ -189,7 +198,18 @@ export class Hud {
     if (boss) (this.el['boss-fill'] as HTMLElement).style.width = Math.max(0, boss.hp / boss.maxHp) * 100 + '%';
     this.set('objective', this.objective(w));
 
-    const key = w.choosingMod ? 'choose' : w.over ? w.phase : 'play';
+    // Panou „Coleg”: ascuns în solo.
+    const mates = w.players.filter(q => q.id !== lp.id);
+    const box = this.el['hud-mate'];
+    box.style.display = mates.length ? 'block' : 'none';
+    this.set('mate', mates.map(q => {
+      const pct = Math.max(0, q.hero.hp / q.hero.maxHp) * 100;
+      const col = ['#4fe3ff', '#6dff8a', '#c79bff', '#ffa8e8'][q.slot % 4];
+      const st = !q.connected ? '<span style="color:#ff8a9a">deconectat</span>' : !q.hero.alive ? '<span style="color:#ff8a9a">căzut</span>' : '<span style="color:#9fe8a8">conectat</span>';
+      return `<div class="lbl"><span style="color:${col}">${q.name.replace(/</g, '&lt;')}</span><span>${st}</span></div><div class="bar" style="margin-bottom:4px"><i style="width:${pct}%;background:${col}"></i></div>`;
+    }).join(''), 'hud-mate');
+
+    const key = lp.choosingMod ? 'choose' : w.over ? w.phase : 'play';
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (key === 'choose') this.showChoose();
@@ -213,7 +233,7 @@ export class Hud {
 
   private showEnd(w: World) {
     const win = w.phase === 'victory', s = w.stats;
-    const used = w.mod !== 'none' ? w.mod : this.curMod;
+    const used = (this.localMod(w) !== 'none' ? this.localMod(w) : this.curMod);
     const other = used === 'split_hook' ? 'ember_chain' : used === 'ember_chain' ? 'split_hook' : null;
     const tip = other
       ? `Încearcă și <b>${MODS[other].name}</b> data viitoare — schimbă complet felul în care folosești rechemarea.`

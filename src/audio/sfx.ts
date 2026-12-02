@@ -12,6 +12,8 @@ export class Sfx {
   private noiseBuf: AudioBuffer | null = null;
   private last = new Map<string, number>();
   private voices = 0;
+  /** Multiplicator de volum pentru evenimentul curent (sunetele colegului sunt mai încet). */
+  private mul = 1;
   muted = false;
   private readonly level = 0.55;
 
@@ -67,6 +69,7 @@ export class Sfx {
     const c = this.ctx, bus = out ?? this.sfxBus;
     if (!c || !bus) return;
     const t0 = c.currentTime + delay;
+    vol *= this.mul;
     const o = c.createOscillator(), g = c.createGain();
     o.type = type; o.frequency.setValueAtTime(freq, t0);
     if (slideTo) o.frequency.exponentialRampToValueAtTime(Math.max(20, slideTo), t0 + dur);
@@ -80,6 +83,7 @@ export class Sfx {
     const c = this.ctx, bus = this.sfxBus;
     if (!c || !bus || !this.noiseBuf) return;
     const t0 = c.currentTime + delay;
+    vol *= this.mul;
     const s = c.createBufferSource(); s.buffer = this.noiseBuf; s.loop = true;
     const f = c.createBiquadFilter(); f.type = ftype; f.Q.value = q;
     f.frequency.setValueAtTime(f0, t0);
@@ -120,6 +124,7 @@ export class Sfx {
   /** Sunete de interfață și momente fără eveniment din simulare. */
   play(name: 'click' | 'start' | 'choose' | 'victory' | 'defeat') {
     if (!this.ctx) return;
+    this.mul = 1;
     switch (name) {
       case 'click': this.tone(520, 0.06, 'triangle', 0.12, 360); break;
       case 'start': this.bell(98, 4.5, 0.55); break;
@@ -129,9 +134,12 @@ export class Sfx {
     }
   }
 
-  handle(events: GameEvent[], _w: World) {
+  handle(events: GameEvent[], w: World) {
     if (!this.ctx) return;
+    const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+    const heroEv = new Set(['spearThrow', 'spearRecall', 'spearCatch', 'spearEmbed', 'dash', 'melee', 'hook', 'hookRelease', 'emberDrop']);
     for (const e of events) {
+      this.mul = heroEv.has(e.type) && e.pid !== undefined && e.pid !== lid ? 0.35 : 1;
       switch (e.type) {
         case 'spearThrow':
           this.noise(0.22, 0.3, 'bandpass', 500, 2600, 1.4); this.tone(900, 0.14, 'triangle', 0.1, 1800); this.tone(200, 0.1, 'sine', 0.2, 90);
@@ -209,5 +217,6 @@ export class Sfx {
         default: break;
       }
     }
+    this.mul = 1;
   }
 }

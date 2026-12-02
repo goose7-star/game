@@ -6,7 +6,7 @@ import Phaser from 'phaser';
 import { toScreen } from '../iso';
 import { CFG } from '../sim/config';
 import type { Enemy, GameEvent, Telegraph, Vec } from '../sim/types';
-import type { World } from '../sim/world';
+import type { Player, World } from '../sim/world';
 import { PAL, hex } from './palette';
 import { drawAnim, drawStatic } from './arena';
 import { drawBell, drawBoss, drawDummy, drawGrunt, drawHero, drawRiveter, sdir, type Pose } from './actors';
@@ -40,16 +40,17 @@ export class Renderer {
   private sq = new Map<number, number>();
   private spawnT = new Map<number, number>();
   private lastSeen = new Map<number, Enemy>();
-  private heroSq = 0;
-  private dashGhosts: { x: number; y: number; life: number }[] = [];
-  private spearTrail: { x: number; y: number; life: number }[] = [];
+  private heroSqs = new Map<string, number>();
+  private dashGhosts: { x: number; y: number; life: number; c: number }[] = [];
+  private spearTrails = new Map<string, { x: number; y: number; life: number }[]>();
+  private spearStates = new Map<string, string>();
+  private lastW: World | null = null;
   private shake = 0;
   private time = 0;
   private bellSwing = 0;
   private bellAlpha = 1;
   /** Bonus de zoom (pulsare scurtă la impact), citit de GameScene. */
   zoomPunch = 0;
-  private prevSpearState = 'held';
 
   constructor(private scene: Phaser.Scene) {
     scene.cameras.main.setBackgroundColor(PAL.bg);
@@ -64,13 +65,14 @@ export class Renderer {
   }
 
   reset(_w: World) {
+    this.lastW = _w;
     for (const t of this.texts) t.t.destroy();
     for (const l of this.labels.values()) l.destroy();
     this.labels.clear();
     this.texts = []; this.particles = []; this.rings = []; this.dying = []; this.floorFx = [];
     this.sq.clear(); this.spawnT.clear(); this.lastSeen.clear();
-    this.dashGhosts = []; this.spearTrail = [];
-    this.shake = 0; this.zoomPunch = 0; this.bellSwing = 0; this.heroSq = 0; this.prevSpearState = 'held';
+    this.dashGhosts = [];
+    this.shake = 0; this.zoomPunch = 0; this.bellSwing = 0; this.heroSqs.clear(); this.spearTrails.clear(); this.lastW = _w;
   }
 
   onResize() { /* Camera se recentrează în fiecare cadru. */ }
@@ -126,12 +128,12 @@ export class Renderer {
           break;
         }
         case 'heroHurt':
-          this.shake = Math.max(this.shake, 8); this.heroSq = 1;
+          if (this.isLocal(e.pid)) this.shake = Math.max(this.shake, 8); this.bump(e.pid, 1);
           this.floatText(e.pos, '-' + e.amount, '#ff5a6a', 26, 1.6);
           this.sparks(e.pos, 28, 0xff8a8a, 12, 260); this.ring(e.pos, 10, 56, 0.3, PAL.dangerHot, 4, 6);
           break;
         case 'melee':
-          this.heroSq = Math.max(this.heroSq, e.finisher ? 0.8 : 0.45);
+          this.bump(e.pid, e.finisher ? 0.8 : 0.45);
           if (e.finisher) { this.shake = Math.max(this.shake, 3); this.ring(e.pos, 20, 110, 0.25, 0xffffff, 3, 22); }
           break;
         case 'hookTear':
@@ -142,7 +144,7 @@ export class Renderer {
         case 'dash':
           this.debris(e.pos, 6, 0x6a5a4c, 6, 0.6); this.ring(e.pos, 8, 40, 0.25, PAL.heroAccent, 2, 4); break;
         case 'spearThrow':
-          this.heroSq = Math.max(this.heroSq, 0.5);
+          this.bump(e.pid, 0.5);
           this.sparks({ x: e.pos.x + e.dir.x * 26, y: e.pos.y + e.dir.y * 26 }, 26, PAL.spearGlow, 8, 220);
           break;
         case 'spearEmbed': {
@@ -156,7 +158,7 @@ export class Renderer {
         }
         case 'spearRecall': this.ring(e.pos, 6, 48, 0.3, PAL.spearGlow, 3, 20); this.sparks(e.pos, 22, PAL.spearGlow, 8, 200); break;
         case 'spearCatch':
-          this.ring(e.pos, 8, 44, 0.25, PAL.spearGlow, 4, 26); this.sparks(e.pos, 28, 0xffffff, 10, 260); this.heroSq = Math.max(this.heroSq, 0.6);
+          this.ring(e.pos, 8, 44, 0.25, PAL.spearGlow, 4, 26); this.sparks(e.pos, 28, 0xffffff, 10, 260); this.bump(e.pid, 0.6);
           break;
         case 'hook':
           this.ring(e.pos, 8, 60, 0.35, PAL.spearGlow, 5, 12); this.sparks(e.pos, 20, 0xffffff, 12, 280);
@@ -208,7 +210,7 @@ export class Renderer {
           this.sparks(e.pos, 10, e.kind === 'relic' ? PAL.relic : PAL.heal, e.kind === 'relic' ? 36 : 8, e.kind === 'relic' ? 340 : 160);
           if (e.kind === 'relic') this.ring(e.pos, 8, 150, 0.7, PAL.relic, 6, 4);
           break;
-        case 'modChosen': this.ring(this.hero(), 8, 100, 0.5, PAL.spearGlow, 5, 12); break;
+        case 'modChosen': this.ring(this.posOf(e.pid), 8, 100, 0.5, this.acc(e.pid), 5, 12); break;
         case 'phase':
           if (e.phase === 'victory') for (let i = 0; i < 6; i++) this.sparks({ x: (Math.random() - 0.5) * 300, y: (Math.random() - 0.5) * 300 }, 40, PAL.relic, 20, 420);
           break;
@@ -217,8 +219,25 @@ export class Renderer {
     }
   }
 
-  private heroPos: Vec = { x: 0, y: 0 };
-  private hero() { return this.heroPos; }
+  private localId(w: World | null = this.lastW): string | undefined {
+    if (!w) return undefined;
+    return (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
+  }
+  private isLocal(pid?: string) { return pid === undefined || pid === this.localId(); }
+  /** Culoarea de accent a unui jucător: cyan pentru local, după slot pentru ceilalți (verde, mov, albastru-gheață). */
+  private accOf(p: Player | undefined, w: World | null = this.lastW): number {
+    if (!p || p.id === this.localId(w)) return PAL.spearGlow;
+    return [PAL.spearGlow, 0x6dff8a, 0xc79bff, 0xffa8e8][p.slot % 4];
+  }
+  private acc(pid?: string): number { return this.accOf(pid === undefined ? undefined : this.lastW?.players.find(q => q.id === pid)); }
+  private bump(pid: string | undefined, v: number) {
+    const k = pid ?? this.localId() ?? '';
+    this.heroSqs.set(k, Math.max(this.heroSqs.get(k) ?? 0, v));
+  }
+  private posOf(pid?: string): Vec {
+    const p = this.lastW?.players.find(q => q.id === (pid ?? this.localId()));
+    return p ? p.hero.pos : { x: 0, y: 0 };
+  }
 
   private mkP(p: Vec, z: number, vx: number, vy: number, vz: number, life: number, color: number, size: number, kind: Particle['kind'], grav: number): Particle {
     return { x: p.x, y: p.y, z, vx, vy, vz, life, max: life, color, size, kind, grav, px: p.x, py: p.y };
@@ -253,7 +272,9 @@ export class Renderer {
     this.time += dt;
     const time = this.time;
     const cam = this.scene.cameras.main;
-    this.heroPos = w.hero.pos;
+    this.lastW = w;
+    const lid = this.localId(w);
+    const lp = w.players.find(q => q.id === lid) ?? w.players[0];
 
     if (this.shake > 0.15) {
       cam.scrollX += (Math.random() - 0.5) * this.shake * 1.6;
@@ -262,7 +283,7 @@ export class Renderer {
     this.shake *= Math.exp(-13 * dt);
     this.zoomPunch *= Math.exp(-9 * dt);
     this.bellSwing *= Math.exp(-1.6 * dt);
-    this.heroSq *= Math.exp(-14 * dt);
+    for (const [id, v] of this.heroSqs) this.heroSqs.set(id, v < 0.02 ? 0 : v * Math.exp(-14 * dt));
     for (const [id, v] of this.sq) { const nv = v * Math.exp(-14 * dt); if (nv < 0.02) this.sq.delete(id); else this.sq.set(id, nv); }
     for (const [id, v] of this.spawnT) { const nv = v - dt; if (nv <= 0) this.spawnT.delete(id); else this.spawnT.set(id, nv); }
 
@@ -271,8 +292,8 @@ export class Renderer {
     drawAnim(A, time);
 
     // Reticul pe podea la cursor.
-    if (w.hero.alive) {
-      const s = P(w.hero.aim);
+    if (lp.hero.alive) {
+      const s = P(lp.hero.aim);
       g.lineStyle(2, PAL.spearGlow, 0.55); g.strokeEllipse(s.x, s.y, 26, 13);
       g.fillStyle(PAL.spearGlow, 0.7); g.fillCircle(s.x, s.y, 2);
     }
@@ -294,17 +315,31 @@ export class Renderer {
     type D = { y: number; fn: () => void };
     const behind: D[] = [], front: D[] = [];
     const push = (y: number, fn: (gg: G) => void) => { (y < 0 ? behind : front).push({ y, fn: () => fn(y < 0 ? ab : af) }); };
-    const hs = P(w.hero.pos);
-    const occluders: Vec[] = [hs];
-    // Umbre pe strat de sol.
-    g.fillStyle(0x000000, 0.4); g.fillEllipse(hs.x, hs.y, 34, 15);
-    const hero = w.hero;
-    const heroPose = this.pose(hs, this.heroSq, false, hero.hurtFlash > 0);
-    if (hero.alive) push(hs.y, gg => drawHero(gg, hero, heroPose, time, w.spear.state === 'held'));
-    if (hero.dashT > 0) this.dashGhosts.push({ x: hs.x, y: hs.y, life: 0.2 });
+    const occluders: Vec[] = [];
+    const labelsWanted = new Set<string>();
+    for (const pl of w.players) {
+      const hero = pl.hero, hs = P(hero.pos), ac = this.accOf(pl, w), local = pl.id === lp.id;
+      occluders.push(hs);
+      g.fillStyle(0x000000, 0.4); g.fillEllipse(hs.x, hs.y, 34, 15);
+      if (!local) { g.lineStyle(2, ac, 0.55); g.strokeEllipse(hs.x, hs.y, 40, 18); }
+      const sqv = this.heroSqs.get(pl.id) ?? 0;
+      const pose: Pose = { x: hs.x, y: hs.y, sx: 1 + 0.2 * sqv, sy: 1 - 0.2 * sqv, flash: hero.hurtFlash > 0, t: time, accent: ac, dead: !hero.alive };
+      push(hs.y, gg => drawHero(gg, hero, pose, time, pl.spear.state === 'held'));
+      if (hero.dashT > 0) this.dashGhosts.push({ x: hs.x, y: hs.y, life: 0.2, c: ac });
+      if (!local) {
+        // Numele și o mică bară de viață deasupra colegului.
+        const k = 'n' + pl.id; labelsWanted.add(k);
+        let l = this.labels.get(k);
+        if (!l) { l = this.scene.add.text(0, 0, pl.name, { fontFamily: 'Georgia, serif', fontSize: '13px', color: hex(ac), stroke: '#0a0706', strokeThickness: 4, fontStyle: 'bold' }).setOrigin(0.5).setDepth(9); this.labels.set(k, l); }
+        l.setText(pl.name + (pl.connected ? '' : ' (deconectat)')).setColor(hex(ac)).setPosition(hs.x, hs.y - 84);
+        const hy = hs.y - 74;
+        t.fillStyle(0x000000, 0.8); t.fillRect(hs.x - 21, hy - 1, 42, 6);
+        t.fillStyle(ac, 1); t.fillRect(hs.x - 20, hy, 40 * Math.max(0, hero.hp / hero.maxHp), 4);
+      }
+    }
     this.dashGhosts = this.dashGhosts.filter(d => (d.life -= dt) > 0);
     for (const d of this.dashGhosts) {
-      t.fillStyle(PAL.heroAccent, d.life * 1.6); t.fillEllipse(d.x, d.y - 24, 18, 44);
+      t.fillStyle(d.c, d.life * 1.6); t.fillEllipse(d.x, d.y - 24, 18, 44);
     }
 
     for (const e of w.enemies) {
@@ -317,7 +352,8 @@ export class Renderer {
       if (sp !== undefined) { const k = 1 - sp / 0.55, ease = 1 - Math.pow(1 - k, 3); sy = Math.max(0.04, ease); sx = 0.7 + 0.3 * ease; }
       const pose: Pose = { x: s.x, y: s.y, sx, sy, flash: e.hitFlash > 0, t: time };
       g.fillStyle(0x000000, 0.42); g.fillEllipse(s.x, s.y, e.radius * 2.2, e.radius * 1.1);
-      if (e.hooked || (w.spear.hookedId === e.id)) { g.lineStyle(3, PAL.spearGlow, 0.9); g.strokeEllipse(s.x, s.y, e.radius * 3, e.radius * 1.5); }
+      const hk = w.players.find(q => q.spear.hookedId === e.id);
+      if (e.hooked || hk) { g.lineStyle(3, this.accOf(hk, w), 0.9); g.strokeEllipse(s.x, s.y, e.radius * 3, e.radius * 1.5); }
       if (e.vulnerable && e.kind !== 'dummy') {
         const k = 0.6 + 0.4 * Math.sin(time * 10);
         gl.fillStyle(PAL.counter, 0.18 * k); gl.fillEllipse(s.x, s.y, e.radius * 5, e.radius * 2.5);
@@ -351,7 +387,7 @@ export class Renderer {
     // Clopotul: devine semitransparent dacă ascunde ceva din spatele lui.
     const R = CFG.arena.bellRadius, H = R * 2.15;
     for (const p of w.projectiles) occluders.push(P(p.pos));
-    if (w.spear.state !== 'held') occluders.push(P(w.spear.pos));
+    for (const pl of w.players) if (pl.spear.state !== 'held') occluders.push(P(pl.spear.pos));
     for (const e of w.enemies) if (e.telegraph) {
       const c = e.telegraph.kind === 'line' ? e.telegraph.from : e.telegraph.kind === 'rect' ? e.telegraph.origin : e.telegraph.center;
       occluders.push(P(c));
@@ -377,10 +413,10 @@ export class Renderer {
     }
 
     // Lovitura scurtă (arc).
-    if (hero.meleeSwing > 0) this.drawSwing(t, gl, w);
+    for (const pl of w.players) if (pl.hero.meleeSwing > 0 && pl.hero.alive) this.drawSwing(t, gl, pl, this.accOf(pl, w));
 
     // Sulița și lanțul: mereu în stratul de sus.
-    this.drawSpear(g, gl, t, w, dt);
+    for (const pl of w.players) this.drawSpear(g, gl, t, w, dt, pl, pl.id === lp.id, this.accOf(pl, w));
 
     this.drawParticles(gl, t, dt);
     this.drawRings(gl, dt);
@@ -451,7 +487,7 @@ export class Renderer {
         l.setColor(hex(PAL.counter));
       }
     }
-    for (const [k, l] of this.labels) if (!want.has(k)) { l.destroy(); this.labels.delete(k); }
+    for (const [k, l] of this.labels) if (!want.has(k) && !(k[0] === 'n' && this.lastW?.players.some(q => 'n' + q.id === k && q.id !== this.localId()))) { l.destroy(); this.labels.delete(k); }
   }
 
   // -------------------------------------------------------------------------------------------------- efecte sol
@@ -589,8 +625,8 @@ export class Renderer {
     }
   }
 
-  private drawSwing(t: G, gl: G, w: World) {
-    const h = w.hero;
+  private drawSwing(t: G, gl: G, pl: Player, ac: number) {
+    const h = pl.hero;
     const fin = h.combo === 2;
     const M = CFG.hero.melee as unknown as { swing: number; range: number; arcDeg: number; finisherRange: number; finisherArcDeg: number };
     const k = clamp(1 - h.meleeSwing / (M.swing * (fin ? 1.4 : 1)), 0, 1);
@@ -607,35 +643,37 @@ export class Renderer {
       }
       g.strokePath();
     };
-    draw(gl, 16, PAL.spearGlow, 0.35 * (1 - k), RNG * 0.95);
+    draw(gl, 16, ac, 0.35 * (1 - k), RNG * 0.95);
     draw(t, fin ? 8 : 5, 0xffffff, 0.9 * (1 - k * 0.8), RNG * 0.95);
-    draw(t, 2.5, PAL.spearGlow, 0.9 * (1 - k), RNG * 0.8);
+    draw(t, 2.5, ac, 0.9 * (1 - k), RNG * 0.8);
   }
 
   // ------------------------------------------------------------------------------------------------ sulița
-  private drawChain(g: G, gl: G, pts: Vec[], rattle: number, taut: boolean) {
+  private drawChain(g: G, gl: G, pts: Vec[], rattle: number, taut: boolean, col = PAL.spearGlow) {
     // Fundal închis → lanț cyan → zale albe: se vede pe orice fundal și în orice grup.
     const wob = (i: number) => (taut ? 0 : Math.sin(this.time * 45 + i * 2) * rattle);
     const mk = (fn: (a: Vec, b: Vec, i: number) => void) => { for (let i = 0; i < pts.length - 1; i++) fn(pts[i], pts[i + 1], i); };
     g.lineStyle(7, 0x000000, 0.85); mk((a, b, i) => g.lineBetween(a.x, a.y + wob(i), b.x, b.y + wob(i + 1)));
-    gl.lineStyle(10, PAL.spearGlow, 0.2); mk((a, b, i) => gl.lineBetween(a.x, a.y + wob(i), b.x, b.y + wob(i + 1)));
-    g.lineStyle(4, PAL.chain, 1); mk((a, b, i) => g.lineBetween(a.x, a.y + wob(i), b.x, b.y + wob(i + 1)));
+    gl.lineStyle(10, col, 0.2); mk((a, b, i) => gl.lineBetween(a.x, a.y + wob(i), b.x, b.y + wob(i + 1)));
+    g.lineStyle(4, col === PAL.spearGlow ? PAL.chain : col, 1); mk((a, b, i) => g.lineBetween(a.x, a.y + wob(i), b.x, b.y + wob(i + 1)));
     pts.forEach((p, i) => { if (i % 2 === 0) { g.fillStyle(0xffffff, 1); g.fillEllipse(p.x, p.y + wob(i), 5, 3.5); } });
   }
 
-  private drawSpear(g: G, gl: G, t: G, w: World, dt: number) {
-    const sp = w.spear, h = w.hero, hs = P(h.pos);
+  private drawSpear(g: G, gl: G, t: G, w: World, dt: number, pl: Player, local: boolean, ac: number) {
+    const sp = pl.spear, h = pl.hero, hs = P(h.pos);
     const hand = { x: hs.x, y: hs.y - 26 };
-    const mod = w.mod;
-    // Contur și strălucire — culoarea rezervată jucătorului.
-    const glowCol = mod === 'ember_chain' && sp.state === 'returning' ? PAL.ember : PAL.spearGlow;
+    const mod = pl.mod;
+    // Contur și strălucire — culoarea de accent a jucătorului (cyan = local).
+    const glowCol = mod === 'ember_chain' && sp.state === 'returning' ? PAL.ember : ac;
+    const trail = this.spearTrails.get(pl.id) ?? [];
+    const prevState = this.spearStates.get(pl.id);
+    this.spearStates.set(pl.id, sp.state);
 
     if (sp.state === 'held') {
       const aim = sdir({ x: h.aim.x - h.pos.x, y: h.aim.y - h.pos.y });
       const bx = hand.x + aim.x * 12, by = hand.y + aim.y * 6;
       this.spearShape(g, gl, t, bx - aim.x * 22, by - aim.y * 11, bx + aim.x * 26, by + aim.y * 13, aim, glowCol, mod, false);
-      this.spearTrail = [];
-      this.prevSpearState = 'held';
+      this.spearTrails.set(pl.id, []);
       return;
     }
     const ss = P(sp.pos);
@@ -647,14 +685,15 @@ export class Renderer {
 
     // Dâra de mișcare (în zbor/retur).
     if (!embedded) {
-      this.spearTrail.push({ x: ss.x, y: ss.y - z, life: 0.16 });
-      this.spearTrail = this.spearTrail.filter(p => (p.life -= dt) > 0);
-      for (let i = 1; i < this.spearTrail.length; i++) {
-        const a = this.spearTrail[i - 1], b = this.spearTrail[i];
+      trail.push({ x: ss.x, y: ss.y - z, life: 0.16 });
+      const keep = trail.filter(p => (p.life -= dt) > 0);
+      this.spearTrails.set(pl.id, keep);
+      for (let i = 1; i < keep.length; i++) {
+        const a = keep[i - 1], b = keep[i];
         gl.lineStyle(9 * (b.life / 0.16), glowCol, 0.45 * (b.life / 0.16)); gl.lineBetween(a.x, a.y, b.x, b.y);
         t.lineStyle(2.5, 0xffffff, 0.8 * (b.life / 0.16)); t.lineBetween(a.x, a.y, b.x, b.y);
       }
-    } else this.spearTrail = [];
+    } else this.spearTrails.set(pl.id, []);
 
     // Lanțul: de la mâna eroului la capătul suliței.
     const tailX = embedded ? ss.x - mv.x * 6 : ss.x - mv.x * 26, tailY = embedded ? ss.y - 38 : ss.y - z - mv.y * 13;
@@ -665,21 +704,26 @@ export class Renderer {
       const k = i / n;
       pts.push({ x: hand.x + (tailX - hand.x) * k, y: hand.y + (tailY - hand.y) * k + Math.sin(k * Math.PI) * sag });
     }
-    this.drawChain(t, gl, pts, sp.state === 'returning' ? 2.2 : 0.6, sp.state !== 'returning');
+    this.drawChain(t, gl, pts, sp.state === 'returning' ? 2.2 : 0.6, sp.state !== 'returning', ac);
 
     if (embedded) {
       // Marcajul clar al locului de înfigere: inele pulsante, coloană de lumină, diamant plutitor.
       const pulse = 0.5 + 0.5 * Math.sin(this.time * 6);
       g.fillStyle(0x000000, 0.5); g.fillEllipse(ss.x, ss.y, 22, 10);
-      g.lineStyle(5, 0x000000, 0.7); g.strokeEllipse(ss.x, ss.y, 52 + pulse * 6, 26 + pulse * 3);
-      g.lineStyle(3, PAL.spearGlow, 0.95); g.strokeEllipse(ss.x, ss.y, 52 + pulse * 6, 26 + pulse * 3);
-      g.lineStyle(2, PAL.spearGlow, 0.4); g.strokeEllipse(ss.x, ss.y, 90 + pulse * 14, 45 + pulse * 7);
-      gl.fillStyle(PAL.spearGlow, 0.2 + 0.1 * pulse); gl.fillEllipse(ss.x, ss.y, 70, 35);
-      gl.fillStyle(PAL.spearGlow, 0.12); gl.fillRect(ss.x - 7, ss.y - 120, 14, 120);
-      gl.fillStyle(0xffffff, 0.1); gl.fillRect(ss.x - 2, ss.y - 120, 4, 120);
-      const dy = ss.y - 74 + Math.sin(this.time * 4) * 3;
-      t.fillStyle(0x000000, 0.9); t.fillTriangle(ss.x - 9, dy, ss.x + 9, dy, ss.x, dy + 15);
-      t.fillStyle(PAL.spearGlow, 1); t.fillTriangle(ss.x - 6.5, dy + 1.5, ss.x + 6.5, dy + 1.5, ss.x, dy + 12);
+      if (local) {
+        g.lineStyle(5, 0x000000, 0.7); g.strokeEllipse(ss.x, ss.y, 52 + pulse * 6, 26 + pulse * 3);
+        g.lineStyle(3, ac, 0.95); g.strokeEllipse(ss.x, ss.y, 52 + pulse * 6, 26 + pulse * 3);
+        g.lineStyle(2, ac, 0.4); g.strokeEllipse(ss.x, ss.y, 90 + pulse * 14, 45 + pulse * 7);
+        gl.fillStyle(ac, 0.2 + 0.1 * pulse); gl.fillEllipse(ss.x, ss.y, 70, 35);
+        gl.fillStyle(ac, 0.12); gl.fillRect(ss.x - 7, ss.y - 120, 14, 120);
+        gl.fillStyle(0xffffff, 0.1); gl.fillRect(ss.x - 2, ss.y - 120, 4, 120);
+        const dy = ss.y - 74 + Math.sin(this.time * 4) * 3;
+        t.fillStyle(0x000000, 0.9); t.fillTriangle(ss.x - 9, dy, ss.x + 9, dy, ss.x, dy + 15);
+        t.fillStyle(ac, 1); t.fillTriangle(ss.x - 6.5, dy + 1.5, ss.x + 6.5, dy + 1.5, ss.x, dy + 12);
+      } else { // sulița colegului: marcaj discret
+        g.lineStyle(2, ac, 0.55 + 0.2 * pulse); g.strokeEllipse(ss.x, ss.y, 34, 17);
+        gl.fillStyle(ac, 0.1); gl.fillEllipse(ss.x, ss.y, 44, 22);
+      }
       this.spearShape(g, gl, t, tailX, tailY, ss.x, ss.y, mv, glowCol, mod, true);
     } else {
       g.fillStyle(0x000000, 0.45); g.fillEllipse(ss.x, ss.y, 20, 9);
@@ -699,17 +743,16 @@ export class Renderer {
           const es = P(e.pos);
           const rope: Vec[] = [];
           for (let i = 0; i <= 8; i++) rope.push({ x: ss.x + (es.x - ss.x) * (i / 8), y: ss.y - 20 + (es.y - 28 - ss.y + 20) * (i / 8) });
-          this.drawChain(t, gl, rope, 1.5, true);
+          this.drawChain(t, gl, rope, 1.5, true, ac);
           t.lineStyle(4, 0xffffff, 0.9); t.strokeEllipse(es.x, es.y - 22, 44, 56);
-          gl.lineStyle(10, PAL.spearGlow, 0.35); gl.strokeEllipse(es.x, es.y - 22, 48, 60);
+          gl.lineStyle(10, ac, 0.35); gl.strokeEllipse(es.x, es.y - 22, 48, 60);
         }
       }
     }
-    if (this.prevSpearState !== sp.state && sp.state === 'returning') this.heroSq = Math.max(this.heroSq, 0.3);
-    this.prevSpearState = sp.state;
+    if (prevState !== sp.state && sp.state === 'returning') this.bump(pl.id, 0.3);
 
-    // Indicator la marginea ecranului când sulița e în afara vederii.
-    this.offscreenArrow(t, gl, ss);
+    // Indicator la marginea ecranului când sulița locală e în afara vederii.
+    if (local) this.offscreenArrow(t, gl, ss, ac);
   }
 
   /** Sulița propriu-zisă: contur negru gros, strălucire, miez alb, vârf; cu furcă la „Cârlig despicat”. */
@@ -736,7 +779,7 @@ export class Renderer {
     void u; void stuck;
   }
 
-  private offscreenArrow(t: G, gl: G, ss: Vec) {
+  private offscreenArrow(t: G, gl: G, ss: Vec, ac: number) {
     const cam = this.scene.cameras.main, v = cam.worldView, z = cam.zoom;
     const m = 46 / z;
     if (ss.x > v.x + m && ss.x < v.right - m && ss.y > v.y + m && ss.y < v.bottom - m) return;
@@ -747,12 +790,12 @@ export class Renderer {
     const px = cx + dx * k, py = cy + dy * k, a = Math.atan2(dy, dx), s = 1 / z;
     const pulse = 1 + 0.12 * Math.sin(this.time * 8);
     const pt = (r: number, ang: number) => ({ x: px + Math.cos(a + ang) * r * s * pulse, y: py + Math.sin(a + ang) * r * s * pulse });
-    gl.fillStyle(PAL.spearGlow, 0.35); gl.fillCircle(px, py, 30 * s);
+    gl.fillStyle(ac, 0.35); gl.fillCircle(px, py, 30 * s);
     const draw = (c: number, rr: number) => {
       const p0 = pt(rr * 1.0, 0), p1 = pt(rr * 0.85, 2.5), p2 = pt(rr * 0.85, -2.5);
       t.fillStyle(c, 1); t.fillTriangle(p0.x, p0.y, p1.x, p1.y, p2.x, p2.y);
     };
-    draw(0x000000, 26); draw(PAL.spearGlow, 20);
+    draw(0x000000, 26); draw(ac, 20);
     t.fillStyle(0xffffff, 1); t.fillCircle(px - Math.cos(a) * 4 * s, py - Math.sin(a) * 4 * s, 3 * s);
   }
 
