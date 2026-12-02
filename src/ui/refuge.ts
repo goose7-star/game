@@ -1,6 +1,7 @@
 // Refugiul (Iris): profilul personajului, inventar cu comparare, automatizare, reborn cu confirmare. Tot textul în română.
 // Citește și modifică profilul DOAR prin ProfileService (contractul lui Nexus); regulile vin din progression.ts.
-import { PROGRESSION, RUNE_NAMES, itemActive, rebornCheck, xpToNext, type Item, type ItemSlot, type Profile, type Rarity } from '../profile/progression';
+import { CFG } from '../sim/config';
+import { PROGRESSION, RUNE_NAMES, gearStats, itemActive, rebornCheck, xpToNext, type Item, type ItemSlot, type Profile, type Rarity } from '../profile/progression';
 import type { ProfileService, RewardNotice } from '../profile/service';
 import type { BotPrefs, RuneId } from '../sim/types';
 
@@ -21,17 +22,51 @@ export function newRequestId(): string {
   return 'rq-' + Date.now().toString(36) + '-' + Math.random().toString(36).slice(2, 10);
 }
 
+const sec = (x: number) => x.toFixed(2).replace(/0$/, '') + ' s';
+
+/** Valorile observabile în luptă pentru un set de bonusuri (valorile de bază din CFG × multiplicatorii din gearStats). */
+function statRows(g: ReturnType<typeof gearStats>): { key: string; label: string; v: number; fmt: (x: number) => string }[] {
+  return [
+    { key: 'seal', label: 'Sigiliu: durată', v: CFG.skills.seal.duration * g.sealDurationMul, fmt: sec },
+    { key: 'bolt', label: 'Fulger: reîncărcare', v: CFG.skills.bolt.cd * g.boltCdMul, fmt: sec },
+    { key: 'spear', label: 'Daune sulița', v: g.spearDamageMul * 100, fmt: x => Math.round(x) + '%' },
+    { key: 'hp', label: 'Viață maximă', v: CFG.hero.maxHp + g.maxHpBonus, fmt: x => String(Math.round(x)) },
+  ];
+}
+
+/** Ce se schimbă dacă echipezi obiectul: calculat din gearStats înainte / după (cu nivelul actual). */
+export function compareHtml(p: Profile, it: Item): string {
+  if (p.equipped[it.slot] === it.id) return '<div class="small">Echipat acum.</div>';
+  const before = statRows(gearStats(p));
+  const after = statRows(gearStats({ ...p, equipped: { ...p.equipped, [it.slot]: it.id } }));
+  const diffs = before.map((b, i) => ({ b, a: after[i] })).filter(x => Math.abs(x.a.v - x.b.v) > 1e-6);
+  let out = diffs.map(({ b, a }) => `<div class="dl ${a.v === b.v ? '' : (b.key === 'bolt' ? a.v < b.v : a.v > b.v) ? 'up' : 'down'}">${b.label}: <b>${b.fmt(b.v)}</b> → <b>${a.fmt(a.v)}</b></div>`).join('');
+  if (!itemActive(p, it)) {
+    const lv = gearStats({ ...p, level: it.levelReq, equipped: { ...p.equipped, [it.slot]: it.id } });
+    const w = statRows(lv).filter((r, i) => Math.abs(r.v - before[i].v) > 1e-6).map(r => r.label.toLowerCase());
+    out += `<div class="warnt">Inactiv până la nivelul ${it.levelReq} (ești la ${p.level}) — nu va da bonus acum${w.length ? `; de la nivelul ${it.levelReq} schimbă: ${w.join(', ')}` : ''}.</div>`;
+  } else if (!diffs.length) out += '<div class="small">Nicio schimbare a cifrelor.</div>';
+  const cur = p.inventory.find(i => i.id === p.equipped[it.slot]);
+  return `<div class="small">${cur ? `Ar înlocui: ${esc(cur.name)}` : `Slotul ${SLOT_LABEL[it.slot].toLowerCase()} e gol`}</div>${out}`;
+}
+
 /** Un rând de obiect (nume colorat după raritate, efect, cerință de nivel). */
 export function itemLine(it: Item, level?: number): string {
   const inactive = level !== undefined && it.levelReq > level;
   return `<span class="it-name" style="color:${RARITY_COLOR[it.rarity]}">${esc(it.name)}</span> <span class="small">(${RARITY_LABEL[it.rarity]})</span> — ${esc(it.desc)}${inactive ? ` <span class="warnt">inactiv până la nivelul ${it.levelReq}</span>` : it.levelReq > 1 ? ` <span class="small">cere nivelul ${it.levelReq}</span>` : ''}`;
 }
 
-export function rewardHtml(n: RewardNotice, level?: number): string {
+export function rewardHtml(n: RewardNotice, p?: Profile | null): string {
+  const level = p?.level;
   const r = n.reward;
   if (!n.applied) return `<div class="reward done"><div class="rh">Recompensa a fost deja primită</div><div class="small">Nimic nou de adăugat în profil.</div></div>`;
   const items = r.items.length
-    ? r.items.map(it => `<div class="ritem" style="border-color:${RARITY_COLOR[it.rarity]}">${itemLine(it, level)}</div>`).join('')
+    ? r.items.map(it => {
+      const mine = p?.inventory.find(i => i.id === it.id);
+      const eq = !!p && p.equipped[it.slot] === it.id;
+      const cmp = p && mine ? `<div class="rc">${eq ? '<span class="eqd">Echipat.</span> ' : ''}${compareHtml(p, it)}${eq ? '' : `<button data-equip="${esc(it.id)}">Echipează</button>`}</div>` : '';
+      return `<div class="ritem" style="border-color:${RARITY_COLOR[it.rarity]}">${itemLine(it, level)}${cmp}</div>`;
+    }).join('')
     : '<div class="small">Niciun obiect de data aceasta.</div>';
   return `<div class="reward"><div class="rh">Prada ta</div>
     <div class="rxp">+${r.xp} XP${n.levelsGained > 0 ? ` <span class="lvup">Nivel nou${n.levelsGained > 1 ? ` (+${n.levelsGained})` : ''}!</span>` : ''}</div>
@@ -46,7 +81,9 @@ const CSS = `
 #refuge { position: absolute; inset: 0; display: none; align-items: center; justify-content: center; pointer-events: auto; z-index: 8;
   background: radial-gradient(ellipse at center, rgba(14,8,5,.8), rgba(4,2,1,.96)); font-family: Georgia, serif; color: #eadbc8; }
 #refuge .rf { width: min(1180px, 96vw); max-height: 94vh; overflow: auto; padding: 16px 20px; box-sizing: border-box; background: rgba(12,8,6,.94); border: 1px solid rgba(184,116,42,.6); border-radius: 4px; box-shadow: 0 0 40px rgba(0,0,0,.8); }
-#refuge .rf-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
+#refuge .rf { position: relative; background-image: linear-gradient(rgba(255,140,40,.05), rgba(0,0,0,0) 30%), repeating-linear-gradient(0deg, rgba(0,0,0,.18) 0 2px, rgba(0,0,0,0) 2px 38px); }
+#refuge .bellw { position: absolute; right: 22px; top: 52px; width: 190px; opacity: .1; pointer-events: none; filter: drop-shadow(0 0 20px #ff8a2a); }
+#refuge .rf-head { position: relative; display: flex; align-items: baseline; justify-content: flex-start; gap: 24px; }
 #refuge h2 { margin: 0; font-size: 26px; letter-spacing: .14em; text-transform: uppercase; font-weight: normal; color: #ffd9a0; }
 #refuge h3 { margin: 0 0 8px; font-size: 12px; letter-spacing: .16em; text-transform: uppercase; font-weight: normal; color: #b8742a; border-bottom: 1px solid #3a2c22; padding-bottom: 4px; }
 #refuge .cols { display: grid; grid-template-columns: 1.1fr 1.3fr 1fr; gap: 16px; margin-top: 12px; }
@@ -88,6 +125,10 @@ const CSS = `
 #refuge .res.ok { color: #9ff4ff; } #refuge .res.err { color: #ff8a9a; }
 #refuge .series { display: flex; gap: 6px; align-items: center; }
 #refuge .series select { width: 70px; }
+.dl { font-size: 15px; color: #eadbc8; padding: 1px 0; } .dl b { font-weight: normal; color: #fff1d6; } .dl.up b:last-child { color: #6dff8a; } .dl.down b:last-child { color: #ff8a9a; }
+.reward .rc { margin: 4px 0 2px 11px; padding: 4px 8px; border-left: 1px dashed #6a4a30; font-size: 13px; }
+.reward .rc button { pointer-events: auto; font: inherit; font-size: 13px; padding: 4px 12px; margin-top: 4px; color: #ffe2b0; background: linear-gradient(#5a3418, #3a2010); border: 1px solid #ffa23a; border-radius: 3px; cursor: pointer; }
+.reward .eqd { color: #6dff8a; font-size: 13px; }
 .reward { margin: 14px auto 0; max-width: 560px; text-align: left; padding: 10px 14px; border: 1px solid rgba(255,210,122,.6); background: rgba(40,28,12,.55); border-radius: 3px; }
 .reward.done { border-color: #3a2c22; background: rgba(20,14,10,.6); text-align: center; }
 .reward .rh { font-size: 12px; letter-spacing: .16em; text-transform: uppercase; color: #ffd27a; margin-bottom: 4px; }
@@ -156,6 +197,7 @@ export class Refuge {
     const pr = p.botPrefs;
     const sel = (key: keyof BotPrefs, opts: [string, string][]) => `<select data-pref="${key}">${opts.map(([v, l]) => `<option value="${v}"${pr[key] === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
     this.root.innerHTML = `<div class="rf">
+      <svg class="bellw" viewBox="0 0 200 240"><defs><linearGradient id="bz" x1="0" x2="1"><stop offset="0" stop-color="#7a4a1a"/><stop offset=".5" stop-color="#ffa23a"/><stop offset="1" stop-color="#5a3010"/></linearGradient></defs><path d="M100 10 c-10 0 -14 8 -14 16 c-30 10 -50 40 -52 90 c-1 30 -10 50 -24 64 h180 c-14 -14 -23 -34 -24 -64 c-2 -50 -22 -80 -52 -90 c0 -8 -4 -16 -14 -16z" fill="url(#bz)"/><path d="M104 40 L96 86 L112 112 L92 150 L104 196" stroke="#0a0604" stroke-width="5" fill="none" stroke-linejoin="round"/><ellipse cx="100" cy="196" rx="86" ry="10" fill="#0a0604" opacity=".6"/></svg>
       <div class="rf-head"><h2>Refugiul</h2><button class="rb ghost" data-act="close">Înapoi (Esc)</button></div>
       <div class="cols">
         <div>
@@ -223,10 +265,9 @@ export class Refuge {
     if (!it) { box.innerHTML = '<div class="small">Treci cu mouse-ul peste un obiect (sau alege-l) ca să-l compari cu cel echipat în același slot.</div>'; return; }
     const cur = p.inventory.find(i => i.id === p.equipped[it.slot]);
     const isEq = cur?.id === it.id;
-    const act = itemActive(p, it);
-    box.innerHTML = `<div class="c new"><div class="small">${isEq ? 'Echipat acum' : 'Obiect ales'} — ${SLOT_LABEL[it.slot]}</div>${itemLine(it, p.level)}</div>
+        box.innerHTML = `<div class="c new"><div class="small">${isEq ? 'Echipat acum' : 'Obiect ales'} — ${SLOT_LABEL[it.slot]}</div>${itemLine(it, p.level)}</div>
+      <div class="c">${compareHtml(p, it)}</div>
       ${isEq ? '' : `<div class="c"><div class="small">Echipat acum în slotul „${SLOT_LABEL[it.slot].toLowerCase()}”</div>${cur ? itemLine(cur, p.level) : '<span class="small">slot gol — nu ai niciun efect aici</span>'}</div>`}
-      ${!act ? `<div class="warnt">Inactiv până la nivelul ${it.levelReq}: echipat acum, nu ar da niciun bonus (ești la ${p.level}).</div>` : ''}
       ${isEq ? `<button class="rb ghost" data-act="unequip" data-slot="${it.slot}">Scoate</button>` : `<button class="rb" data-act="equip" data-id="${esc(it.id)}">Echipează</button>`}`;
   }
 

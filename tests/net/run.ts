@@ -237,6 +237,9 @@ await roomFlow('Room fără emit', () => {
   }; } };
 });
 
+// Progres prin rețea: recompense, persistență, loadout, refugiu, reborn, serii (tests/net/progress.ts).
+await (await import('./progress')).default(check);
+
 console.log(results.join('\n'));
 console.log(failures === 0 ? '\nToate testele de rețea au trecut.' : `\n${failures} test(e) de rețea picate.`);
 process.exit(failures === 0 ? 0 : 1);

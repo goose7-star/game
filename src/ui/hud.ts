@@ -5,6 +5,7 @@ import type { ControlMode, GameEvent, ModId, Phase, RuneId } from '../sim/types'
 import type { World } from '../sim/world';
 import type { RewardNotice, SeriesState } from '../profile/service';
 import { esc, rewardHtml } from './refuge';
+import type { ProfileService } from '../profile/service';
 
 export interface HudCallbacks {
   onStart: () => void;
@@ -17,6 +18,8 @@ export interface HudCallbacks {
   onSetMode?: (m: ControlMode) => void;
   /** Deschide Refugiul (butoane în ecranul de start și în ecranele de final). */
   onOpenRefuge?: () => void;
+  /** „Pornește următoarea expediție” de pe ecranul de pradă (restart cu noul loadout). */
+  onNextExpedition?: () => void;
   /** „Oprește după această expediție”. */
   onStopSeries?: () => void;
   /** Acceptă seria propusă de coleg. */
@@ -85,6 +88,7 @@ export class Hud {
   private series: SeriesState | null = null;
   private localPid = '';
   private endW: World | null = null;
+  private svc: ProfileService | null = null;
   private serieN = 3;
 
   constructor(private cb: HudCallbacks) {
@@ -99,8 +103,8 @@ export class Hud {
         <div class="row"><span class="small">Suliță</span><span class="chip spear" id="spear-chip"></span></div>
         <div class="row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
         <div class="skills" id="skills">
-          <div class="skill" id="sk-q" title="Fulger"><span class="k">Q</span>${ICON_BOLT}<i class="cd" id="sk-q-cd"></i><span class="n" id="sk-q-n"></span><span class="rb" id="sk-q-rb"></span></div>
-          <div class="skill" id="sk-e" title="Sigiliu de jar"><span class="k">E</span>${ICON_SEAL}<i class="cd" id="sk-e-cd"></i><span class="n" id="sk-e-n"></span><span class="rb" id="sk-e-rb"></span></div>
+          <div class="skill" id="sk-q" title="Fulger"><span class="k">Q</span>${ICON_BOLT}<i class="cd" id="sk-q-cd"></i><span class="n" id="sk-q-n"></span><span class="rb" id="sk-q-rb"></span><span class="v" id="sk-q-v"></span></div>
+          <div class="skill" id="sk-e" title="Sigiliu de jar"><span class="k">E</span>${ICON_SEAL}<i class="cd" id="sk-e-cd"></i><span class="n" id="sk-e-n"></span><span class="rb" id="sk-e-rb"></span><span class="v" id="sk-e-v"></span></div>
           <div class="runes" id="runes"></div>
         </div>
       </div>
@@ -133,7 +137,7 @@ export class Hud {
       </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'series-box', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'sk-q-v', 'sk-e-v', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'series-box', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
     this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
     this.el['b-help'].addEventListener('click', () => this.toggleHelp());
     this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.addEventListener('click', () => this.cb.onSetMode?.(b.dataset.m as ControlMode)));
@@ -191,6 +195,12 @@ export class Hud {
   }
 
   confirmRestart() { return true; }
+
+  /** Leagă serviciul de profil: ecranul de pradă arată compararea și butonul „Echipează”. */
+  setProfileService(svc: ProfileService) {
+    this.svc = svc;
+    svc.onChange(() => { if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); });
+  }
 
   /** Recompensa personală după expediție (loot + XP); se afișează pe ecranul de final. */
   showReward(n: RewardNotice) { this.reward = n; if (this.endW && this.lastKey.match(/^(victory|defeat)$/)) this.showEnd(this.endW); }
@@ -321,6 +331,12 @@ export class Hud {
       this.el[`sk-${k}`].className = 'skill' + (busy ? '' : ' ready') + (lp.runes.includes(rune) ? ' runed' : '');
       this.set(`sk-${k}-rb`, lp.runes.includes(rune) ? '★' : '');
     };
+    const gear = (lp as unknown as { loadout?: { gear?: { sealDurationMul: number; boltCdMul: number } } }).loadout?.gear;
+    const bm = gear?.boltCdMul ?? 1, sm = gear?.sealDurationMul ?? 1;
+    this.set('sk-q-v', `${(CFG.skills.bolt.cd * bm).toFixed(1)}s`); this.set('sk-e-v', `${(CFG.skills.seal.duration * sm).toFixed(1)}s`);
+    this.el['sk-q-v'].className = 'v' + (bm !== 1 ? ' gear' : ''); this.el['sk-e-v'].className = 'v' + (sm !== 1 ? ' gear' : '');
+    this.el['sk-q'].title = `Fulger — reîncărcare ${(CFG.skills.bolt.cd * bm).toFixed(1)} s${bm !== 1 ? ' (din echipament)' : ''}`;
+    this.el['sk-e'].title = `Sigiliu de jar — durează ${(CFG.skills.seal.duration * sm).toFixed(1)} s${sm !== 1 ? ' (din echipament)' : ''}`;
     slot('q', h.boltCd, h.boltCdMax, 'chain_bolt');
     slot('e', h.sealCd, h.sealCdMax, 'explosive_seal');
     this.set('runes', lp.runes.length ? lp.runes.map(r => `<span class="rchip ${RUNES[r].cls}" title="${RUNES[r].effect}">${RUNES[r].name}</span>`).join('') : '<span class="small">fără rune</span>');
@@ -419,11 +435,13 @@ export class Hud {
         <div><div class="v">${s.returnHits}</div><div class="k">Lovituri la retur</div></div>
         <div><div class="v">${used === 'none' ? '—' : MODS[used].name}</div><div class="k">Modificare</div></div>
       </div>
-      ${this.reward ? rewardHtml(this.reward) : ''}
+      ${this.reward ? rewardHtml(this.reward, this.svc?.profile) : ''}
       ${this.endSeriesHtml(win)}
       ${tip && !this.reward ? `<div class="tip">${tip}</div>` : ''}
-      <div>${autoNext ? '' : `<button class="big" id="b-r">${win ? 'Joacă din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onOpenRefuge ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
+      <div>${autoNext ? '' : `${win && this.cb.onNextExpedition ? '<button class="big" id="b-next">Pornește următoarea expediție</button>' : ''}<button class="big${win && this.cb.onNextExpedition ? ' alt' : ''}" id="b-r">${win ? 'Joacă din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onOpenRefuge ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
     this.screen.querySelector('#b-r')?.addEventListener('click', () => this.cb.onRestart());
+    this.screen.querySelector('#b-next')?.addEventListener('click', () => this.cb.onNextExpedition?.());
+    this.screen.querySelectorAll<HTMLElement>('[data-equip]').forEach(b => b.addEventListener('click', () => { void this.svc?.equip(b.dataset.equip!); }));
     this.screen.querySelector('#b-refuge')?.addEventListener('click', () => this.cb.onOpenRefuge?.());
     this.screen.querySelector('#b-sacc')?.addEventListener('click', () => this.cb.onAcceptSeries?.());
     this.screen.querySelector('#b-sstop')?.addEventListener('click', () => this.cb.onStopSeries?.());

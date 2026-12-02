@@ -1,6 +1,7 @@
 // Capturi pentru Refugiu / reborn / victorie / serie (Iris). ProfileService FALS, doar aici (nu în codul de producție).
 const { chromium } = require('playwright');
 const { spawn } = require('child_process');
+const jc = (pg, sel) => pg.evaluate(q => { const [s, n] = q.split(' >> nth='); document.querySelectorAll(s)[Number(n || 0)].click(); }, sel);
 const PORT = 5199, OUT = __dirname + '/shots/';
 (async () => {
   const vite = spawn('npx', ['vite', '--port', String(PORT), '--strictPort'], { cwd: __dirname + '/../..', stdio: 'ignore' });
@@ -38,7 +39,7 @@ const PORT = 5199, OUT = __dirname + '/shots/';
       reborn: async (r, id) => { calls.push(id); const x = prog.reborn(p, r, id); p = x.profile; emit(); return x; },
     };
     window.__fake = { svc, calls, prog, setP: v => { p = v; emit(); } };
-    const hud = new Hud({ onStart() {}, onRestart() {}, onChooseMod() {}, onToggleMute() {}, onOpenRefuge: () => refuge.open(), onStopSeries() {}, onAcceptSeries() {}, onProposeSeries() {} });
+    const hud = new Hud({ onStart() {}, onRestart() {}, onChooseMod() {}, onToggleMute() {}, onOpenRefuge: () => refuge.open(), onNextExpedition() {}, onStopSeries() {}, onAcceptSeries() {}, onProposeSeries() {} });
     const refuge = new Refuge(svc, { onClose() {}, onProposeSeries() {} });
     window.__hud = hud; window.__refuge = refuge;
     hud.showPlaying();
@@ -49,14 +50,14 @@ const PORT = 5199, OUT = __dirname + '/shots/';
   await page.screenshot({ path: OUT + 'iris-d-hud-serie.png' });
 
   await page.evaluate(() => window.__refuge.open()); await page.waitForTimeout(300);
-  await page.hover('button.itm >> nth=2'); await page.waitForTimeout(200);
+  await page.hover('button.itm >> nth=2', { force: true }); await page.waitForTimeout(200);
   await page.screenshot({ path: OUT + 'iris-d-refugiu.png' });
-  await page.click('button.itm >> nth=2'); await page.click('[data-act=equip]'); await page.waitForTimeout(200);
+  await jc(page, 'button.itm >> nth=2'); console.log((await page.evaluate(() => document.querySelector('#rf-cmp').innerHTML)).slice(0,600)); await jc(page, '[data-act=equip]'); await page.waitForTimeout(200);
 
-  await page.click('[data-act=reborn]'); await page.waitForTimeout(200);
-  await page.click('[data-rune=explosive_seal]');
+  await jc(page, '[data-act=reborn]'); await page.waitForTimeout(200);
+  await jc(page, '[data-rune=explosive_seal]');
   await page.screenshot({ path: OUT + 'iris-d-reborn-confirmare.png' });
-  await page.dblclick('[data-act=confirm]'); await page.waitForTimeout(400);
+  await page.evaluate(() => { const b = document.querySelector('[data-act=confirm]'); b.click(); b.click(); b.click(); }); await page.waitForTimeout(400);
   const calls = await page.evaluate(() => window.__fake.calls);
   console.log('cereri reborn trimise la dublu clic:', calls.length);
   await page.screenshot({ path: OUT + 'iris-d-reborn-rezultat.png' });
@@ -67,7 +68,10 @@ const PORT = 5199, OUT = __dirname + '/shots/';
     const w = window.__game.world; clearInterval(window.__tick);
     const { prog } = window.__fake;
     const items = [prog.makeItem('hot_ring', 'rar', 'r1', 1), prog.makeItem('spark_talisman', 'legendar', 'r2', 2)];
-    window.__hud.setSeries({ total: 3, index: 1, accepted: { x: true }, active: true, stopAfterCurrent: false, nextIn: 8 }, 'x');
+    window.__fake.setP((() => { const q = window.__fake.svc.profile; return { ...q, level: 3, rebirths: 0, inventory: [...q.inventory, ...items], equipped: { talisman: 'a', ring: 'd' } }; })());
+
+    window.__hud.setSeries({ total: 3, index: 1, accepted: { x: true }, active: true, stopAfterCurrent: false, nextIn: 0 }, 'x');
+    window.__hud.setProfileService(window.__fake.svc);
     const fw = Object.create(w, { phase: { value: 'victory' }, over: { value: true }, stats: { value: { time: 412, kills: 31, returnHits: 18 } } });
     window.__hud.update(fw, []);
     window.__hud.showReward({ reward: { id: 'x', xp: 264, items, bossWin: true }, applied: true, levelsGained: 1 });

@@ -140,11 +140,17 @@ export function rollLoot(rewardId: string, profile: Profile): Item[] {
   if (!hasTalisman) base = r1 < 0.5 ? 'soot_talisman' : 'spark_talisman';
   const rarity: Rarity = r2 < 0.12 ? 'legendar' : r2 < 0.45 ? 'rar' : 'comun';
   const bump = rarity === 'legendar' ? 2 : rarity === 'rar' ? 1 : 0;
-  const items = [makeItem(base, rarity, rewardId + ':0', bump)];
+  const item = makeItem(base, rarity, rewardId + ':0', bump);
+  // Lootul trebuie să se poată simți imediat: primul talisman e activ de la nivelul 1, iar restul
+  // cer cel mult nivelul următor celui actual (îl atingi de obicei chiar din XP-ul acestei victorii).
+  item.levelReq = hasTalisman ? Math.min(item.levelReq, profile.level + 1) : 1;
+  const items = [item];
   // A doua victorie: dacă jucătorul are un singur tip de talisman, îl primește și pe celălalt (comparație).
   const bases = new Set(profile.inventory.map(i => i.base));
   if (profile.totalBossWins === 1 && bases.size > 0 && !(bases.has('soot_talisman') && bases.has('spark_talisman'))) {
-    items.push(makeItem(bases.has('soot_talisman') ? 'spark_talisman' : 'soot_talisman', 'comun', rewardId + ':1'));
+    const second = makeItem(bases.has('soot_talisman') ? 'spark_talisman' : 'soot_talisman', 'comun', rewardId + ':1');
+    second.levelReq = Math.min(second.levelReq, profile.level + 1);
+    items.push(second);
   }
   return items;
 }

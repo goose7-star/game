@@ -5,12 +5,16 @@ import { readFile, stat } from 'node:fs/promises';
 import { extname, join, normalize, resolve } from 'node:path';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { GameServer } from '../src/net/GameServer';
+import { FileProfileStore } from './profileStore';
 
 const PORT = Number(process.env.PORT) || 8787;
 const DIST = resolve(process.env.DIST_DIR || join(process.cwd(), 'dist'));
 const log = (s: string) => console.log(`[${new Date().toISOString().slice(11, 19)}] ${s}`);
 
-const game = new GameServer({ log, allowDebug: process.env.CDF_DEBUG !== '0' });
+// Profilele: server/data/profiles/<charId>.json (sau CDF_DATA_DIR/profiles).
+const DATA = resolve(process.env.CDF_DATA_DIR || join(process.cwd(), 'server', 'data'));
+const profiles = new FileProfileStore(join(DATA, 'profiles'));
+const game = new GameServer({ log, allowDebug: process.env.CDF_DEBUG !== '0', profiles });
 game.start();
 
 const TYPES: Record<string, string> = {
@@ -69,4 +73,4 @@ wss.on('connection', (ws: WebSocket) => {
   ws.on('close', () => clearInterval(hb));
 });
 
-http.listen(PORT, () => log(`Clopotul de Fier: http://localhost:${PORT}  (WebSocket /ws, fișiere din ${DIST})`));
+http.listen(PORT, () => log(`Clopotul de Fier: http://localhost:${PORT}  (WebSocket /ws, fișiere din ${DIST}, profile în ${profiles.dir})`));

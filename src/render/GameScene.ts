@@ -12,6 +12,9 @@ import { Hud } from '../ui/hud';
 import { Session, detectNet, type NetChoice } from '../net/session';
 import type { WorldView } from '../net/snapshot';
 import { Lobby, SessionBadge, getCharId, rememberMatch, type LobbyChoice } from '../ui/lobby';
+import { Refuge } from '../ui/refuge';
+import { applyUrlFlags, createProfileService, type ProfileSink } from '../profile/clients';
+import { wsTransport } from '../net/transport';
 
 export class GameScene extends Phaser.Scene {
   session: Session | null = null;
@@ -28,6 +31,11 @@ export class GameScene extends Phaser.Scene {
   private lastStatus = '';
   private badgeT = 0;
   private rememberT = 0;
+  /** Profilul jucătorului (server Node / db claude.ai / localStorage), încărcat imediat ce se știe rețeaua. */
+  profileService: ProfileSink | null = null;
+  profileReady: Promise<ProfileSink> | null = null;
+  refuge: Refuge | null = null;
+  private refugeFromLobby = false;
 
   constructor() { super('game'); }
 
@@ -48,15 +56,40 @@ export class GameScene extends Phaser.Scene {
       onToggleMute: () => { this.sfx.unlock(); return this.sfx.toggleMute(); },
       onChooseRune: (r: RuneId) => { this.sfx.unlock(); this.session?.act('chooseRune', r); },
       onSetMode: (m: ControlMode) => { this.session?.act('setMode', m); },
+      onOpenRefuge: () => this.openRefuge(),
+      onNextExpedition: () => this.requestRestart(),
+      onStopSeries: () => this.session?.stopSeries(),
+      onAcceptSeries: () => this.session?.acceptSeries(),
+      onProposeSeries: (n: number) => this.session?.proposeSeries(n),
     });
     this.lobby = new Lobby({
       onChoose: (c, name) => this.choose(c, name),
       onEnter: () => this.beginPlay(),
+      onRefuge: () => this.openRefuge(),
     });
     this.badge = new SessionBadge();
     // Rețeaua pentru partidele cu prieteni se detectează din timp (claude.use('room') poate dura).
     this.net = detectNet();
     void this.net.then(n => this.lobby.setNet(n.kind));
+    // Profilul: ales după rețea (ws → server, room → db-ul contului claude.ai, altfel localStorage).
+    this.profileReady = this.net.then(async n => {
+      const svc = await createProfileService(n, url => wsTransport(url));
+      // Rebornul e refuzat cât timp ești într-o expediție în curs (refugiul: lobby sau ecranele de final).
+      svc.setBusyCheck(() => this.started && !!this.session && this.session.status === 'playing' && !this.session.view.over);
+      try {
+        await svc.load(getCharId(n.kind === 'bc'), localStorage.getItem('cdf_name') || 'Vânător');
+        await applyUrlFlags(svc);
+      } catch (e) { console.warn('profil indisponibil', e); }
+      this.profileService = svc;
+      this.lobby.setStorage(svc.storageLabel);
+      this.hud.setProfileService(svc);
+      svc.onReward(r => this.hud.showReward(r));
+      this.refuge = new Refuge(svc, {
+        onClose: () => { if (this.refugeFromLobby) { this.refugeFromLobby = false; if (!this.started) this.lobby.show(); } },
+        onProposeSeries: (k: number) => this.session?.proposeSeries(k),
+      });
+      return svc;
+    });
     // Fundalul ecranului de titlu: o partidă solo locală, fără input.
     void this.attach(Session.open({ mode: 'solo', name: 'Vânător', charId: getCharId() }));
     this.hud.showStart();
@@ -75,7 +108,10 @@ export class GameScene extends Phaser.Scene {
     this.session = s;
     this.drawnGen = -2;
     if (old && old !== s) old.close();
-    s.onChange = () => { if (s.status === 'playing' && !s.solo) rememberMatch(s.code); };
+    s.onChange = () => {
+      if (s.status === 'playing' && !s.solo) rememberMatch(s.code);
+      if (this.session === s) this.hud.setSeries(s.series, s.pid);
+    };
     return s;
   }
 
@@ -84,10 +120,23 @@ export class GameScene extends Phaser.Scene {
     this.lobby.show();
   }
 
+  /** Refugiul: din lobby (înainte de partidă) sau de pe ecranele de final. */
+  private openRefuge() {
+    if (!this.refuge) return;
+    this.sfx.unlock();
+    if (!this.started && this.lobby.visible) { this.refugeFromLobby = true; this.lobby.hide(); }
+    this.refuge.open();
+  }
+
   private async choose(c: LobbyChoice, name: string) {
-    const net = c.mode === 'solo' ? undefined : await this.net!;
-    const charId = getCharId(net?.kind === 'bc');
-    const s = await this.attach(Session.open({ mode: c.mode, code: c.mode === 'join' ? c.code : undefined, name, charId, net }));
+    const n = await this.net!;
+    // Solo: pe serverul Node când pagina e servită de el (profil autoritar), altfel în proces.
+    const net = c.mode === 'solo' ? (n.kind === 'ws' ? n : undefined) : n;
+    const profile = await this.profileReady!;
+    // Identitatea: charId-ul profilului (în room, cel salvat în contul claude.ai), separat de nume și de cod.
+    const charId = profile.profile?.charId ?? getCharId(n.kind === 'bc');
+    if (profile.profile && profile.profile.name !== name) void profile.setName(name).catch(() => {});
+    const s = await this.attach(Session.open({ mode: c.mode, code: c.mode === 'join' ? c.code : undefined, name, charId, net, profile }));
     this.started = false;
     if (c.mode === 'create') this.lobby.showCreated(s.code);
     else this.beginPlay();
@@ -218,6 +267,9 @@ export class GameScene extends Phaser.Scene {
       get started() { return scene.started; },
       get session() { return scene.session; },
       get pid() { return scene.session?.pid; },
+      /** Profilul (ProfileService) și seria curentă. */
+      get profileService() { return scene.profileService; },
+      get series() { return scene.session?.series ?? null; },
       /** Lumea autoritară, doar când serverul rulează în acest browser (solo / gazdă). */
       get serverWorld() { const s = scene.session; return s?.server?.matches.get(s.code)?.world; },
       /** Coordonate de lume → pixeli în canvas (pentru teste care dau clic pe ținte). */

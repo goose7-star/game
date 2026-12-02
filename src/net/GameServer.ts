@@ -381,7 +381,6 @@ export class GameServer {
         const s = m.series;
         if (s.active && m.pauseLeft >= 0) { this.nextInSeries(m); return; } // pauza de pradă: pornește acum
         if (s.ended) m.series = defaultSeries();
-        else if (s.active) { s.index = Math.min(s.total, s.index + 1); }
         this.restartMatch(m);
         return;
       }
@@ -432,6 +431,7 @@ export class GameServer {
       if (pf) { loadout = loadoutFromSummary(pf); botPrefs = pf.prefs; }
     }
     let mem = m.members.find(x => x.charId === charId);
+    if (mem && (store || msg.pf)) { mem.loadout = loadout; mem.botPrefs = botPrefs; }
     if (mem) {
       // Reconectare: același erou. O conexiune veche a aceluiași personaj e înlocuită.
       if (mem.conn && mem.conn !== c) { const old = mem.conn; old.member = null; old.match = null; m.clients.delete(old); this.fail(old, 'closed', 'Ai intrat din altă fereastră.'); }
@@ -495,6 +495,244 @@ export class GameServer {
     this.checkSeriesAccepted(m);
     this.opts.log?.(`${mem.name} (${mem.pid}) a părăsit ${m.code}`);
     if (!m.members.length) m.emptySince = this.time;
+  }
+
+  // ─────────────────────────────── recompense ───────────────────────────────
+
+  /**
+   * Sfârșitul unei expediții: recompensa fiecărui jucător, o singură dată per generație.
+   * Node: buildReward + applyReward pe profilul salvat (idempotent și la nivel de profil, prin `claimed`).
+   */
+  settle(m: Match) {
+    if (m.settledGen === m.gen) return;
+    m.settledGen = m.gen;
+    const victory = m.world.phase === 'victory';
+    const store = this.opts.profiles;
+    for (const mem of m.members) {
+      const p = m.world.player(mem.pid);
+      const kills = p?.stats.kills ?? 0;
+      const id = `${m.code}:${m.gen}:${mem.charId}`;
+      let msg: RewardMsg = { t: 'reward', id, kills, victory };
+      if (store) {
+        const prof = this.loadProfile(mem.charId, mem.name);
+        const reward = buildReward(id, prof, kills, victory);
+        const res = applyReward(prof, reward);
+        if (res.applied) store.put(res.profile);
+        msg = { ...msg, notice: { reward, applied: res.applied, levelsGained: res.levelsGained }, p: res.profile };
+        this.opts.log?.(`recompensă ${id}: +${reward.xp} XP, ${reward.items.length} obiecte${res.applied ? '' : ' (deja aplicată)'}`);
+        this.sendToChar(mem.charId, msg);
+      } else if (mem.conn) {
+        this.send(mem.conn, msg);
+      }
+      m.grants.set(mem.pid, msg);
+    }
+    this.onSeriesEnd(m, victory);
+  }
+
+  // ─────────────────────────────── serii ───────────────────────────────
+
+  private onSeries(m: Match, mem: Member, msg: Extract<C2S, { t: 'series' }>) {
+    const s = m.series;
+    switch (msg.op) {
+      case 'propose': {
+        if (s.active) return; // o serie în curs se oprește întâi („Oprește după această expediție”)
+        const n = Math.max(1, Math.min(SERIES_MAX, Math.round(finite(msg.n, 1))));
+        m.series = { ...defaultSeries(), total: n, accepted: { [mem.pid]: true } };
+        m.pauseLeft = -1;
+        this.opts.log?.(`${mem.name} propune o serie de ${n} expediții în ${m.code}`);
+        this.checkSeriesAccepted(m);
+        break;
+      }
+      case 'accept': {
+        if (s.active || s.ended || s.total <= 1 && !Object.keys(s.accepted).length) return;
+        s.accepted[mem.pid] = true;
+        this.checkSeriesAccepted(m);
+        break;
+      }
+      case 'stop': {
+        if (s.active) {
+          s.stopAfterCurrent = true; s.stoppedBy = mem.name;
+          // În pauza de pradă: expediția curentă s-a terminat deja → seria se încheie acum.
+          if (m.pauseLeft >= 0) { s.active = false; s.ended = 'stopped'; s.nextIn = 0; m.pauseLeft = -1; }
+        } else if (!s.ended) {
+          m.series = defaultSeries(); // propunere retrasă / refuzată
+        }
+        break;
+      }
+    }
+    this.pushSeries(m);
+  }
+
+  /** Seria pornește când toți jucătorii au acceptat. Acceptată după final → expediția 1 începe imediat. */
+  private checkSeriesAccepted(m: Match) {
+    const s = m.series;
+    if (s.active || s.ended || s.total <= 1 || !m.members.length) return;
+    if (!m.members.every(x => s.accepted[x.pid])) return;
+    s.active = true; s.index = 1;
+    this.opts.log?.(`serie de ${s.total} expediții pornită în ${m.code}`);
+    if (m.world.over) this.restartMatch(m);
+    this.pushSeries(m);
+  }
+
+  private onSeriesEnd(m: Match, victory: boolean) {
+    const s = m.series;
+    if (!s.active) return;
+    if (!victory) { s.active = false; s.ended = 'defeat'; }
+    else if (s.index >= s.total) { s.active = false; s.ended = 'completed'; }
+    else if (s.stopAfterCurrent) { s.active = false; s.ended = 'stopped'; }
+    else { m.pauseLeft = SERIES_PAUSE_S; s.nextIn = SERIES_PAUSE_S; }
+    this.pushSeries(m);
+  }
+
+  private nextInSeries(m: Match) {
+    const s = m.series;
+    m.pauseLeft = -1; s.nextIn = 0;
+    s.index = Math.min(s.total, s.index + 1);
+    this.restartMatch(m);
+    this.pushSeries(m);
+  }
+
+  private tickSeries(m: Match, dt: number) {
+    const s = m.series;
+    if (s.active && m.pauseLeft >= 0) {
+      // Cât timp un jucător e deconectat, expediția următoare nu pornește (pauza îngheață).
+      if (m.members.every(x => !!x.conn)) m.pauseLeft -= dt;
+      const nextIn = Math.max(0, Math.ceil(m.pauseLeft));
+      if (nextIn !== s.nextIn) s.nextIn = nextIn;
+      if (m.pauseLeft <= 0) this.nextInSeries(m);
+    }
+    // Transport cu pierderi: seria și acordările se retrimit periodic (clientul ignoră duplicatele).
+    m.resendT += dt;
+    if (m.resendT >= 2) {
+      m.resendT = 0;
+      for (const c of m.clients) if (c.conn.reliable === false) {
+        this.send(c, { t: 'series', s: m.series });
+        const g = c.member && m.grants.get(c.member.pid);
+        if (g && !g.notice) this.send(c, g);
+      }
+    }
+    this.pushSeries(m);
+  }
+
+  private pushSeries(m: Match) {
+    const key = JSON.stringify(m.series);
+    if (key === m.seriesSent) return;
+    m.seriesSent = key;
+    for (const c of m.clients) this.send(c, { t: 'series', s: m.series });
+  }
+
+  // ─────────────────────────────── profil (Node) ───────────────────────────────
+
+  /** Profilul unui personaj (creat la prima intrare). */
+  loadProfile(charId: string, name: string): Profile {
+    const store = this.opts.profiles!;
+    let p = store.get(charId);
+    if (!p) { p = newProfile(charId, sanitizeName(name)); p.updatedAt = Date.now(); store.put(p); }
+    return normalizeProfile(p);
+  }
+
+  private subscribe(c: Client, charId: string) {
+    if (c.profileChar && c.profileChar !== charId) this.unsubscribe(c);
+    c.profileChar = charId;
+    let set = this.subs.get(charId);
+    if (!set) this.subs.set(charId, set = new Set());
+    set.add(c);
+  }
+
+  private unsubscribe(c: Client) {
+    if (!c.profileChar) return;
+    const set = this.subs.get(c.profileChar);
+    set?.delete(c);
+    if (set && !set.size) this.subs.delete(c.profileChar);
+    c.profileChar = null;
+  }
+
+  private sendToChar(charId: string, msg: S2C, except?: Client) {
+    for (const c of this.subs.get(charId) ?? []) if (c !== except) this.send(c, msg);
+  }
+
+  /** Personajul e într-o expediție în curs (nu e permis rebornul). */
+  inExpedition(charId: string): boolean {
+    for (const m of this.matches.values()) if (!m.world.over && m.members.some(x => x.charId === charId)) return true;
+    return false;
+  }
+
+  /** Echipamentul / runele se aplică la următoarea expediție: membrii își reiau loadout-ul din profil la restart. */
+  private refreshLoadout(mem: Member) {
+    const store = this.opts.profiles;
+    if (!store) return;
+    const p = store.get(mem.charId);
+    if (p) { mem.loadout = loadoutOf(p); mem.botPrefs = { ...p.botPrefs }; }
+  }
+
+  /** Preferințele botului se aplică imediat jucătorului din partidă. */
+  private applyPrefsLive(charId: string, prefs: BotPrefs) {
+    for (const m of this.matches.values()) for (const mem of m.members) {
+      if (mem.charId !== charId) continue;
+      mem.botPrefs = { ...prefs };
+      const p = m.world.player(mem.pid);
+      if (p) p.botPrefs = { ...prefs };
+    }
+  }
+
+  private onProfile(c: Client, msg: Extract<C2S, { t: 'profile' }>) {
+    const rq = typeof msg.rq === 'number' ? msg.rq : undefined;
+    const store = this.opts.profiles;
+    if (!store) {
+      // Fără stocare (gazda room / solo în browser): doar rezumatul nou al profilului, pentru expediția următoare.
+      if (msg.op !== 'sync' || !c.member || c.member.conn !== c) return;
+      const pf = sanitizeSummary(msg.pf);
+      if (!pf) return;
+      c.member.loadout = loadoutFromSummary(pf);
+      this.applyPrefsLiveMember(c.match!, c.member, pf.prefs);
+      return;
+    }
+    if (msg.op === 'load') {
+      const charId = String(msg.charId || '').slice(0, 64);
+      if (!charId) return this.send(c, { t: 'profile', p: null, rq, error: 'Identitate lipsă.' });
+      this.subscribe(c, charId);
+      return this.send(c, { t: 'profile', p: this.loadProfile(charId, String(msg.name ?? '')), rq });
+    }
+    const charId = c.profileChar ?? (c.member && c.member.conn === c ? c.member.charId : null);
+    if (!charId) return this.send(c, { t: 'profile', p: null, rq, error: 'Profilul nu e încărcat.' });
+    const p0 = this.loadProfile(charId, '');
+    let p = p0, applied = true, error: string | undefined;
+    switch (msg.op) {
+      case 'equip': p = equipItem(p0, String(msg.itemId ?? '')); applied = p !== p0; break;
+      case 'unequip': {
+        const slot = msg.slot === 'talisman' || msg.slot === 'ring' ? msg.slot as ItemSlot : null;
+        if (slot) p = unequipSlot(p0, slot); else applied = false;
+        break;
+      }
+      case 'prefs': {
+        p = { ...structuredClone(p0), botPrefs: sanitizePrefs(msg.prefs, p0.botPrefs), updatedAt: Date.now() };
+        this.applyPrefsLive(charId, p.botPrefs);
+        break;
+      }
+      case 'name': p = { ...structuredClone(p0), name: sanitizeName(msg.name), updatedAt: Date.now() }; break;
+      case 'fastXp': p = { ...structuredClone(p0), fastXp: msg.on === true, updatedAt: Date.now() }; break;
+      case 'reborn': {
+        const requestId = String(msg.requestId ?? '').slice(0, 80);
+        if (!requestId) { applied = false; error = 'Cerere fără id.'; break; }
+        if (p0.rebornRequests.includes(requestId)) { applied = false; break; } // repetată: deja aplicată
+        if (this.inExpedition(charId)) { applied = false; error = 'Rebornul se face doar în refugiu, nu în timpul unei expediții.'; break; }
+        const rune = msg.rune === 'chain_bolt' || msg.rune === 'explosive_seal' ? msg.rune as RuneId : null;
+        const r = doReborn(p0, rune, requestId);
+        p = r.profile; applied = r.applied; error = r.error;
+        if (r.applied) this.opts.log?.(`reborn ${charId}: treapta ${p.rebirths}, runa permanentă ${p.permanentRunes.join('+')}`);
+        break;
+      }
+      default: return this.send(c, { t: 'profile', p: p0, rq, applied: false, error: 'Operație necunoscută.' });
+    }
+    if (applied && p !== p0) store.put(p);
+    this.send(c, { t: 'profile', p, rq, applied, ...(error ? { error } : {}) });
+    if (applied) this.sendToChar(charId, { t: 'profile', p }, c);
+  }
+
+  private applyPrefsLiveMember(m: Match, mem: Member, prefs: BotPrefs) {
+    mem.botPrefs = { ...prefs };
+    const p = m.world.player(mem.pid);
+    if (p) p.botPrefs = { ...prefs };
   }
 
   private onDebug(m: Match, mem: Member, op: string, arg: unknown) {

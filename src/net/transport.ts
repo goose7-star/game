@@ -86,7 +86,8 @@ type Obj = Record<string, unknown>;
 
 /**
  * Gazda: ține GameServer-ul local și face legătura cu oaspeții din cameră.
- * Oaspete → gazdă: presence.cdf = { code, c: charId, n: nume, h: nonce, i: input, md/act/rs/dbg: [seq, …], pg }
+ * Oaspete → gazdă: presence.cdf = { code, c: charId, n: nume, pf: rezumatul profilului, h: nonce, i: input,
+ *                   md/act/rs/dbg: [seq, …], x: [[seq, mesaj], …] (series / profile sync), pg }
  * Gazdă → oaspete: emit('s', snapshot) și emit('m', { to: peer, m: mesaj }); dacă emit e interzis pentru
  * nivelul de acces al gazdei, aceleași date merg în presence.cdf.s / presence.cdf.mail.
  */
@@ -178,13 +179,23 @@ export class RoomHost {
       if (g.closed) continue;
       const seen = g.seen;
       const changed = (k: string) => { const v = JSON.stringify(st[k] ?? null); if (seen[k] === v) return false; seen[k] = v; return st[k] != null; };
-      if (changed('h')) g.handle.receive({ t: 'hello', v: st.v ?? PROTOCOL_VERSION, charId: st.c, name: st.n, mode: 'join', code: this.code });
+      if (changed('h')) g.handle.receive({ t: 'hello', v: st.v ?? PROTOCOL_VERSION, charId: st.c, name: st.n, mode: 'join', code: this.code, pf: st.pf });
       if (changed('i')) g.handle.receive({ t: 'i', ...(st.i as Obj) });
       if (changed('md')) { const a = st.md as unknown[]; g.handle.receive({ t: 'mod', mod: a[1] }); }
       if (changed('act') && Array.isArray(st.act)) {
         // Coadă scurtă [[seq, fn, args], …]: se aplică doar intrările noi, în ordine.
         const last = (seen.actSeq as number) ?? 0;
         for (const a of st.act as unknown[][]) if (Array.isArray(a) && typeof a[0] === 'number' && a[0] > last) { seen.actSeq = a[0]; g.handle.receive({ t: 'act', fn: a[1], args: a[2] }); }
+      }
+      if (changed('x') && Array.isArray(st.x)) {
+        // Coadă scurtă de mesaje (serie, rezumat de profil) — înaintea restartului, ca echipamentul nou să intre în expediție.
+        const last = (seen.xSeq as number) ?? 0;
+        for (const a of st.x as unknown[][]) {
+          if (!Array.isArray(a) || typeof a[0] !== 'number' || a[0] <= last) continue;
+          seen.xSeq = a[0];
+          const m = a[1] as Obj | null;
+          if (m && (m.t === 'series' || m.t === 'profile')) g.handle.receive(m);
+        }
       }
       if (changed('rs')) g.handle.receive({ t: 'restart' });
       if (changed('dbg')) { const a = st.dbg as unknown[]; g.handle.receive({ t: 'debug', op: a[1], arg: a[2] }); }
@@ -218,7 +229,8 @@ export async function roomGuestTransport(api: RoomApiLike, code: string, kind: '
     send: msg => {
       if (closed) return;
       switch (msg.t) {
-        case 'hello': st.c = msg.charId; st.n = msg.name; st.v = msg.v; st.h = Math.random().toString(36).slice(2, 8); break;
+        case 'hello': st.c = msg.charId; st.n = msg.name; st.v = msg.v; st.pf = msg.pf ?? null; st.h = Math.random().toString(36).slice(2, 8); break;
+        case 'series': case 'profile': st.x = [...((st.x as unknown[]) ?? []), [++seq, msg]].slice(-4); break;
         case 'i': { const { t: _t, ...rest } = msg; st.i = rest; break; }
         case 'mod': st.md = [++seq, msg.mod]; break;
         case 'act': st.act = [...((st.act as unknown[]) ?? []), [++seq, msg.fn, msg.args]].slice(-4); break;

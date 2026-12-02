@@ -12,6 +12,8 @@ export interface LobbyCallbacks {
   /** Gazda a văzut codul și intră în joc. */
   onEnter: () => void;
   onBack?: () => void;
+  /** Deschide Refugiul (profil, echipament, reborn) din lobby. */
+  onRefuge?: () => void;
 }
 
 const CSS = `
@@ -106,6 +108,7 @@ export class Lobby {
   private netKind: NetChoice['kind'] | null = null;
   private busy = false;
   private code = '';
+  private storage = '';
 
   constructor(private cb: LobbyCallbacks) {
     if (!document.getElementById('lobby-css')) {
@@ -124,6 +127,9 @@ export class Lobby {
 
   /** Rețeaua detectată (ws / room / bc) — afișată în lobby, cu avertisment pentru testarea locală. */
   setNet(kind: NetChoice['kind'] | null) { this.netKind = kind; if (this.visible && !this.code) this.renderMain(); }
+
+  /** Unde se salvează profilul („server”, „contul claude.ai”, „doar acest browser”). */
+  setStorage(label: string) { this.storage = label; if (this.visible && !this.code) this.renderMain(); }
 
   show() {
     this.code = '';
@@ -164,7 +170,8 @@ export class Lobby {
       ${resume ? `<button class="wide ghost" id="lb-resume">Reia partida ${resume}</button>` : ''}
       <div class="msg" id="lb-msg"></div>
       ${net === 'bc' ? `<div class="warn">Mod de test local: nu există server de joc aici, așa că partidele merg doar între file deschise în <b>acest</b> browser. Pentru joc cu un prieten pornește serverul (<b>npm run server</b>) sau folosește pagina publicată.</div>` : ''}
-      <div class="net">Rețea: ${netLabel}</div>
+      ${this.cb.onRefuge ? '<button class="wide ghost" id="lb-refuge">Refugiu (personaj, echipament, reborn)</button>' : ''}
+      <div class="net">Rețea: ${netLabel}${this.storage ? ` · Profil salvat: <span id="lb-storage">${this.storage}</span>${this.storage === 'doar acest browser' ? ' (se pierde dacă schimbi browserul)' : ''}` : ''}</div>
     </div>`;
     const $ = <T extends HTMLElement>(s: string) => this.root.querySelector<T>(s)!;
     $<HTMLInputElement>('#lb-name').value = savedName;
@@ -180,6 +187,7 @@ export class Lobby {
     $('#lb-join').addEventListener('click', join);
     $('#lb-code').addEventListener('keydown', e => { if ((e as KeyboardEvent).key === 'Enter') join(); });
     $('#lb-resume')?.addEventListener('click', () => this.choose({ mode: 'join', code: resume }));
+    $('#lb-refuge')?.addEventListener('click', () => { this.name(); this.cb.onRefuge?.(); });
     (joinCode ? $<HTMLInputElement>('#lb-join') : $<HTMLInputElement>('#lb-name')).focus();
   }
 
