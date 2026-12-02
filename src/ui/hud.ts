@@ -243,9 +243,9 @@ export class Hud {
     const box = this.el['series-box'];
     if (!i) { box.style.display = 'none'; box.innerHTML = ''; return; }
     box.style.display = 'block';
-    box.innerHTML = `<span class="ser">${i.line}</span>${i.accept ? ' <button class="ibtn" id="b-sacc">Acceptă</button>' : ''}${i.stop ? ' <button class="ibtn" id="b-sstop">Oprește după această expediție</button>' : ''}`;
-    box.querySelector('#b-sacc')?.addEventListener('click', () => this.cb.onAcceptSeries?.());
-    box.querySelector('#b-sstop')?.addEventListener('click', () => this.cb.onStopSeries?.());
+    box.innerHTML = `<span class="ser">${i.line}</span>${i.accept ? ' <button class="ibtn" id="b-sacc-hud">Acceptă</button>' : ''}${i.stop ? ' <button class="ibtn" id="b-sstop-hud">Oprește după această expediție</button>' : ''}`;
+    box.querySelector('#b-sacc-hud')?.addEventListener('click', () => this.cb.onAcceptSeries?.());
+    box.querySelector('#b-sstop-hud')?.addEventListener('click', () => this.cb.onStopSeries?.());
   }
 
   private localMod(w: World): ModId {

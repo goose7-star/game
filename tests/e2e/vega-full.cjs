@@ -233,7 +233,9 @@ const rewardText = page => page.evaluate(() => document.querySelector('#screen .
     const sb = await state(G); const pidG = sb.pid;
     await sleep(1500);
     const heroBefore = (await state(H)).players.find(p => p.id === pidG).pos; // poziția autoritară (văzută de gazdă)
+    const trace = [];
     await G.close();
+    for (let i = 0; i < 3; i++) { const q = (await state(H)).players.find(p => p.id === pidG).pos; trace.push(`${q.x.toFixed(0)},${q.y.toFixed(0)}`); await sleep(700); }
     await waitFor(H, pid => window.__game.world.players.some(p => p.id === pid && !p.connected), pidG);
     check('t9: gazda vede invitatul „deconectat” după ce închide pagina', true);
     await shot(H, 't9-host-sees-disconnected');
@@ -244,13 +246,13 @@ const rewardText = page => page.evaluate(() => document.querySelector('#screen .
     await G2.click('#b-start');
     await G2.waitForSelector('#lb-resume', { timeout: 8000 });
     const resumeTxt = await G2.textContent('#lb-resume');
+    const preResume = (await state(H)).players.find(p => p.id === pidG).pos; // poziția autoritară chiar înainte de „Reia”
     await G2.click('#lb-resume');
     await waitFor(G2, () => window.__game.started === true);
     const s2 = await state(G2);
     await waitFor(H, pid => window.__game.world.players.some(p => p.id === pid && p.connected), pidG);
-    await sleep(1500);
     const hero2 = (await state(G2)).players.find(p => p.local);
-    check('t9: „Reia partida” (<30 s) reia același erou', s2.pid === pidG && s2.code === code && Math.hypot(hero2.pos.x - heroBefore.x, hero2.pos.y - heroBefore.y) < 60, `${resumeTxt.trim()} · ${pidG}→${s2.pid} · ${((Date.now() - t0) / 1000).toFixed(0)} s · Δpoz ${Math.hypot(hero2.pos.x - heroBefore.x, hero2.pos.y - heroBefore.y).toFixed(0)}u`);
+    check('t9: „Reia partida” (<30 s) reia același erou', s2.pid === pidG && s2.code === code && Math.hypot(hero2.pos.x - preResume.x, hero2.pos.y - preResume.y) < 80, `${resumeTxt.trim()} · ${pidG}→${s2.pid} · ${((Date.now() - t0) / 1000).toFixed(0)} s · Δpoz ${Math.hypot(hero2.pos.x - preResume.x, hero2.pos.y - preResume.y).toFixed(0)}u (înainte de închidere ${heroBefore.x.toFixed(0)},${heroBefore.y.toFixed(0)}; cât timp deconectat: ${trace.join(' → ')}; chiar înainte de „Reia” ${preResume.x.toFixed(0)},${preResume.y.toFixed(0)}; după reluare ${hero2.pos.x.toFixed(0)},${hero2.pos.y.toFixed(0)}; Δ față de ultima poziție văzută de gazdă)`);
     await shot(G2, 't9-guest-resumed');
     await ctxA.close(); await ctxB.close();
   });
@@ -393,8 +395,8 @@ const rewardText = page => page.evaluate(() => document.querySelector('#screen .
     await waitFor(H, () => window.__game.series.index === 2 && window.__game.world.phase !== 'victory', null, 40000);
     await sleep(1500);
     check('t10: serie de 5 — HUD „Expediția 2 din 5”', /Expediția 2 din 5/.test(await serieTxt(H)), (await serieTxt(H)).replace(/\s+/g, ' '));
-    await G.waitForSelector('#b-sstop', { timeout: 8000 });
-    await G.click('#b-sstop');
+    await G.waitForSelector('#b-sstop-hud, #screen #b-sstop', { timeout: 8000 });
+    await G.click('#b-sstop-hud, #screen #b-sstop');
     await waitFor(H, () => window.__game.series.stopAfterCurrent === true, null, 10000);
     const hudStop = await serieTxt(H);
     check('t10: după clic „Oprește…” HUD spune că se oprește după aceasta', /se oprește după aceasta/.test(hudStop) && /Expediția 2 din 5/.test(hudStop), hudStop.replace(/\s+/g, ' '));

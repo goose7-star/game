@@ -240,6 +240,8 @@ function fillEnemy(e: Obj) { e.ai ??= {}; e.knock ??= { x: 0, y: 0 }; e.emberCd 
 export class WorldView implements WorldLike {
   [key: string]: unknown;
   pid: string | null = null;
+  /** Id-ul jucătorului local, citit de HUD, randare și sunet (altfel ar cădea pe players[0] = gazda). */
+  get localPid(): string | undefined { return this.pid ?? undefined; }
   code = '';
   players: ViewPlayer[] = [];
   enemies: Enemy[] = [];
