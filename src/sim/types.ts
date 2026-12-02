@@ -51,6 +51,20 @@ export interface PlayerLoadout {
 
 export type ControlMode = 'manual' | 'auto_combat' | 'auto_dungeon';
 
+/** Preferințele automatizării, configurate în refugiu și salvate în profil. */
+export interface BotPrefs {
+  /** Prioritatea țintelor. */
+  target: 'nearest' | 'weakest' | 'ranged';
+  /** Magia preferată (cea folosită prima / mai des). */
+  spell: 'bolt' | 'seal' | 'both';
+  /** Runa aleasă automat la altar. */
+  rune: RuneId;
+  /** Modificarea suliței aleasă automat la relicvă. */
+  mod: 'split_hook' | 'ember_chain';
+}
+
+export const DEFAULT_BOT_PREFS: BotPrefs = { target: 'nearest', spell: 'both', rune: 'chain_bolt', mod: 'split_hook' };
+
 export type Phase =
   | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat'
   /** Expediția în curs (camerele 1–3); camera Clopotului folosește 'bossIntro' / 'boss'. Starea camerei e în w.director.dungeon. */
@@ -227,6 +241,7 @@ export type GameEvent = ({ pid?: string }) & (
   /** Inamic tras de Cârlig printr-un sigiliu: se aprinde (daune bonus + ardere). */
   | { type: 'ignite'; pos: Vec; enemyId: number }
   | { type: 'playerJoined'; pos: Vec }
+  | { type: 'modeChanged'; mode: ControlMode; takeover: boolean }
   // ── Expediție (Nyx) ──
   /** Obiectivul camerei îndeplinit: poarta se deschide. */
   | { type: 'gateOpen'; roomId: string; pos: Vec }

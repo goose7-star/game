@@ -4,7 +4,8 @@ import { makeRng, v, copy, len, dist, norm, sub, scale, add } from './math';
 import type {
   ControlMode, DamageSource, Enemy, PlayerLoadout, RuneId, EnemyKind, GameEvent, Hazard, Hero, InputState, ModId, Phase, Pickup, Projectile, RunStats, Spear, Vec,
 } from './types';
-import { NO_GEAR } from './types';
+import { NO_GEAR, DEFAULT_BOT_PREFS, type BotPrefs } from './types';
+import { botInput } from './bot';
 import { updateHero } from './hero';
 import { bellArenaGeom, confineGeom, inObstacle, insideGeom, type RoomGeom } from './geom';
 import { updateSpear } from './spear';
@@ -39,6 +40,7 @@ export interface Player {
   mode: ControlMode;
   /** Ce face automatizarea acum, pentru HUD („Evită unda”, „Așteaptă colegul”). */
   botStatus: string;
+  botPrefs: BotPrefs;
 }
 
 export function emptyInput(): InputState {
@@ -106,7 +108,7 @@ export class World {
       stats: { time: 0, kills: 0, returnHits: 0, damageTaken: 0 }, lastInput: emptyInput(),
       runes: [...(loadout?.permanentRunes ?? [])], choosingRune: false, altarBonus: 1,
       loadout: loadout ?? { permanentRunes: [], gear: { ...NO_GEAR }, level: 1 },
-      mode: 'manual', botStatus: '',
+      mode: 'manual', botStatus: '', botPrefs: { ...DEFAULT_BOT_PREFS },
     };
     p.hero.maxHp += p.loadout.gear.maxHpBonus;
     p.hero.hp = p.hero.maxHp;
@@ -174,6 +176,15 @@ export class World {
   /** Starea expediției (cameră, obiectiv, poartă, navigare) — citită de HUD și de automatizare. */
   get dungeon() { return this.director.dungeon; }
 
+  /** Schimbă modul de control al unui jucător (fiecare își alege propriul mod). */
+  setMode(pid: string, mode: ControlMode, takeover = false) {
+    const p = this.player(pid);
+    if (!p || p.mode === mode) return;
+    p.mode = mode;
+    p.botStatus = takeover ? 'Control manual preluat' : '';
+    this.emit({ type: 'modeChanged', pid, mode, takeover });
+  }
+
   /** Alegerea runei la altar — doar pentru jucătorul dat. */
   chooseRune(pid: string, rune: RuneId) { return chooseRune(this, pid, rune); }
 
@@ -215,7 +226,13 @@ export class World {
     for (const p of this.players) {
       this.cur = p;
       p.stats.time = this.time;
-      const inp = p.choosingMod ? { ...emptyInput(), aim: p.lastInput.aim } : p.lastInput;
+      // Preluarea controlului: în auto-dungeon, o tastă de deplasare apăsată de om trece imediat pe manual.
+      if (p.mode === 'auto_dungeon' && p.lastInput.manual && (p.lastInput.move.x !== 0 || p.lastInput.move.y !== 0)) {
+        this.setMode(p.id, 'manual', true);
+      }
+      let inp = p.mode === 'manual' ? p.lastInput : botInput(this, p, p.lastInput, dt);
+      if (p.mode === 'manual') p.botStatus = '';
+      if (p.choosingMod) inp = { ...emptyInput(), aim: inp.aim };
       updateHero(this, inp, dt);
       updateSpear(this, inp, dt);
       updateSkills(this, inp, dt);
