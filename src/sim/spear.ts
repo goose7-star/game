@@ -2,7 +2,7 @@
 import { CFG } from './config';
 import { add, clamp, copy, dist, dirTo, len, norm, scale, segCircleEnter, sub, distPointSeg } from './math';
 import type { InputState } from './types';
-import { onReturnHit, onReturnStep, onCatch } from './mods';
+import { onReturnHit, onReturnStep, onCatch, returnBonus } from './mods';
 import { damageEnemy, type World } from './world';
 
 export function updateSpear(w: World, input: InputState, dt: number) {
@@ -58,12 +58,16 @@ export function updateSpear(w: World, input: InputState, dt: number) {
 
     case 'returning': {
       // Traseul real: în fiecare cadru sulița se îndreaptă spre poziția actuală a eroului.
+      // Lanțul o trage prin orice: clopotul și pereții nu o opresc la întoarcere.
       const to = sub(h.pos, s.pos);
       const d = len(to);
       const step = C.returnSpeed * dt;
       if (d <= step + C.catchRadius) {
-        hitAlong(w, s.pos, copy(h.pos), 'return');
-        s.pos = copy(h.pos);
+        const end = copy(h.pos);
+        hitAlong(w, s.pos, end, 'return');
+        onReturnStep(w, s.pos, end);
+        s.returnDist += d;
+        s.pos = end;
         catchSpear(w);
         break;
       }
@@ -99,6 +103,7 @@ function startReturn(w: World) {
   s.stateT = 0;
   s.trailAcc = 0;
   s.returnDist = 0;
+  s.hookUsed = false;
   s.dir = dirTo(s.pos, w.hero.pos);
   w.emit({ type: 'spearRecall', pos: copy(s.pos) });
 }
@@ -117,15 +122,18 @@ function catchSpear(w: World) {
 function hitAlong(w: World, a: { x: number; y: number }, b: { x: number; y: number }, phase: 'throw' | 'return') {
   const s = w.spear;
   const C = CFG.spear;
+  const r = phase === 'return' ? C.returnRadius : C.radius;
   for (const e of w.enemies) {
     if (!e.alive || e.hooked || s.hitIds.includes(e.id)) continue;
-    if (distPointSeg(e.pos, a, b) > e.radius + C.radius) continue;
+    if (distPointSeg(e.pos, a, b) > e.radius + r) continue;
     s.hitIds.push(e.id);
     const dir = norm(sub(b, a));
     if (phase === 'throw') {
       damageEnemy(w, e, C.throwDamage, 'throw', dir, C.knock * 0.5);
     } else {
-      damageEnemy(w, e, C.returnDamage, 'return', dir, C.knock);
+      const bonus = returnBonus(w, e);
+      damageEnemy(w, e, C.returnDamage + bonus, 'return', dir, C.knock);
+      if (bonus > 0) w.emit({ type: 'hookTear', pos: copy(e.pos), enemyId: e.id, amount: bonus });
       if (e.alive) onReturnHit(w, e);
     }
   }

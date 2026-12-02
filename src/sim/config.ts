@@ -10,13 +10,36 @@ export const CFG = {
     radius: 16,
     maxHp: 100,
     speed: 245,
-    accel: 2400,
+    /** Accelerație spre viteza dorită și frânare separată (mai mare = oprire fermă, fără „patinaj”). */
+    accel: 2300,
+    decel: 3200,
     dashSpeed: 900,
     dashTime: 0.17,
     dashInvuln: 0.26,
-    dashCd: 0.95,
+    dashCd: 0.9,
+    /** Viteza păstrată la finalul eschivei (fracțiune din speed) — ieșire fluidă, nu oprire bruscă. */
+    dashExit: 1.0,
     hurtInvuln: 0.55,
-    melee: { cd: 0.32, swing: 0.16, range: 92, arcDeg: 115, damage: 14, damageNoSpear: 8, knock: 220 },
+    /** Buffer de input (s): apăsări cu puțin înainte de finalul cooldown-ului se execută imediat după. */
+    buffer: { melee: 0.18, dash: 0.16 },
+    melee: {
+      /** Cooldown după fiecare pas al combo-ului; ultimul pas (finalul) e mai lent. */
+      cd: [0.24, 0.24, 0.46],
+      comboWindow: 0.42,
+      swing: 0.15,
+      /** Pașii 1–2; lovitura finală folosește finisherRange / finisherArcDeg (mătură largă). */
+      range: 88,
+      arcDeg: 110,
+      finisherRange: 104,
+      finisherArcDeg: 165,
+      damage: [11, 11, 18],
+      damageNoSpear: [6, 6, 10],
+      knock: [150, 150, 380],
+      /** Mic pas înainte la fiecare lovitură (impuls de viteză). */
+      lunge: [120, 120, 220],
+      /** Încetinirea deplasării cât durează balansul. */
+      swingSlow: 0.55,
+    },
   },
   spear: {
     radius: 12,
@@ -25,14 +48,18 @@ export const CFG = {
     maxRange: 480,
     throwDamage: 10,
     returnSpeed: 1250,
-    returnDamage: 26,
+    /** Returul e plata repoziționării: ~2.4× aruncarea, lovitură „grea” și hitbox mai lat. */
+    returnDamage: 24,
+    returnRadius: 18,
     catchRadius: 30,
     pickupRadius: 34,
     knock: 260,
   },
   mods: {
-    hook: { releaseDist: 58, stun: 1.0, dragSlow: 0.75 },
-    ember: { spacing: 18, radius: 26, life: 2.2, tickDamage: 7, tickCd: 0.25 },
+    /** Cârlig despicat: ținta ușoară e trasă și eliberată amețită; ținta grea e „sfâșiată” (daune bonus). */
+    hook: { releaseDist: 58, stun: 1.2, dragSlow: 0.75, heavyTearDamage: 12 },
+    /** Jar pe lanț: dâră pe traseul returului; ~24 daune/s inamicilor din ea, nu rănește eroul. */
+    ember: { spacing: 18, radius: 26, life: 2.0, tickDamage: 6, tickCd: 0.25 },
   },
-  hitstop: { light: 0.035, heavy: 0.07 },
+  hitstop: { light: 0.035, heavy: 0.07, finisher: 0.06 },
 } as const;

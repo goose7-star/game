@@ -1,15 +1,23 @@
 // Modificatorii rechemării și pericolele lăsate de ei (Riven).
-//  • Cârlig despicat: primul inamic ușor lovit pe retur e agățat și tras spre erou.
+//  • Cârlig despicat: primul inamic ușor lovit pe retur e agățat și tras spre erou, apoi eliberat amețit;
+//    o țintă grea (boss) nu poate fi trasă — cârligul o „sfâșie” (daune bonus pe retur, eveniment hookTear).
 //  • Jar pe lanț: traseul de întoarcere lasă o dâră scurtă de foc care rănește inamicii.
 import { CFG } from './config';
 import { add, copy, dist, len, norm, scale, sub } from './math';
 import type { Enemy, Vec } from './types';
 import { damageEnemy, damageHero, type World } from './world';
 
+/** Daune suplimentare ale returului pentru ținta dată (Cârlig despicat pe ținte grele). */
+export function returnBonus(w: World, e: Enemy): number {
+  if (w.mod !== 'split_hook' || e.light || e.kind === 'dummy') return 0;
+  return CFG.mods.hook.heavyTearDamage;
+}
+
 export function onReturnHit(w: World, e: Enemy) {
   const s = w.spear;
-  if (w.mod === 'split_hook' && s.hookedId === null && e.light) {
+  if (w.mod === 'split_hook' && s.hookedId === null && !s.hookUsed && e.light) {
     s.hookedId = e.id;
+    s.hookUsed = true;
     e.hooked = true;
     e.telegraph = null;
     e.state = 'hooked';
@@ -27,11 +35,15 @@ export function onReturnStep(w: World, from: Vec, to: Vec) {
       const back = scale(s.dir, -(e.radius * 0.6));
       e.pos = add(to, back);
       e.vel = { x: 0, y: 0 };
+      e.knock = { x: 0, y: 0 };
+      e.telegraph = null;
     } else {
+      // Inamicul agățat a murit în timpul tragerii (jar, altă sursă): eliberăm eroul imediat.
+      if (e) e.hooked = false;
       s.hookedId = null;
-      w.hero.speedMul = 1;
     }
   }
+  if (s.hookedId === null) w.hero.speedMul = 1;
   if (w.mod === 'ember_chain') {
     const C = CFG.mods.ember;
     s.trailAcc += dist(from, to);
@@ -59,6 +71,7 @@ export function onCatch(w: World) {
       e.state = 'stunned';
       e.stateT = 0;
       e.knock = { x: 0, y: 0 };
+      e.vel = { x: 0, y: 0 };
       w.emit({ type: 'hookRelease', pos: copy(e.pos), enemyId: e.id });
     }
   }

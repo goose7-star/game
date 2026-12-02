@@ -44,6 +44,13 @@ export interface Hero {
   hurtFlash: number;
   /** Încetinire temporară (de ex. când trage un inamic agățat). 1 = normal. */
   speedMul: number;
+  /** Pasul curent din combo-ul loviturii scurte (0, 1, 2 = lovitura finală) — pentru randare (Riven). */
+  combo?: number;
+  /** Fereastra rămasă în care următoarea lovitură continuă combo-ul (s). */
+  comboT?: number;
+  /** Buffer de input: lovitură / eschivă apăsate puțin înainte de finalul cooldown-ului (s rămase). */
+  meleeBuf?: number;
+  dashBuf?: number;
 }
 
 export type SpearState = 'held' | 'flying' | 'embedded' | 'returning';
@@ -69,6 +76,8 @@ export interface Spear {
   stateT: number;
   /** Lungimea traseului de retur parcurs (pentru statistici/efecte). */
   returnDist: number;
+  /** „Cârlig despicat” a agățat deja un inamic în returul curent (un singur cârlig pe retur). */
+  hookUsed?: boolean;
 }
 
 export type EnemyKind = 'dummy' | 'grunt' | 'riveter' | 'boss';
@@ -140,7 +149,7 @@ export type GameEvent =
   | { type: 'immune'; pos: Vec; enemyId: number }
   | { type: 'heroHurt'; pos: Vec; amount: number; source: DamageSource }
   | { type: 'kill'; pos: Vec; kind: EnemyKind; enemyId: number }
-  | { type: 'melee'; pos: Vec; dir: Vec; withSpear: boolean }
+  | { type: 'melee'; pos: Vec; dir: Vec; withSpear: boolean; combo?: number; finisher?: boolean }
   | { type: 'dash'; pos: Vec; dir: Vec }
   | { type: 'spearThrow'; pos: Vec; dir: Vec }
   | { type: 'spearEmbed'; pos: Vec; surface: SpearSurface }
@@ -148,6 +157,8 @@ export type GameEvent =
   | { type: 'spearCatch'; pos: Vec }
   | { type: 'hook'; pos: Vec; enemyId: number }
   | { type: 'hookRelease'; pos: Vec; enemyId: number }
+  /** „Cârlig despicat” pe o țintă grea (boss): nu o poate trage, o sfâșie (daune bonus pe retur). */
+  | { type: 'hookTear'; pos: Vec; enemyId: number; amount: number }
   | { type: 'emberDrop'; pos: Vec }
   | { type: 'telegraph'; pos: Vec; kind: Telegraph['kind']; enemyId: number }
   | { type: 'rivetFire'; pos: Vec; dir: Vec }
