@@ -64,7 +64,7 @@ export default async function flowTests(check: Check) {
     store.put(won);
     const server = new GameServer({ seed: () => 32, profiles: store });
     const sW = serverSvc(server); await sW.load('fl-W', 'Câștigător');
-    const A = await Session.open({ mode: 'solo', name: 'Câștigător', charId: 'fl-W', server, profile: sW });
+    const A = await Session.open({ mode: 'create', name: 'Câștigător', charId: 'fl-W', server, profile: sW });
     run(server, [A], 3);
     const m = server.matches.get(A.code)!, w = m.world;
     check('Cu profil jucat → piața', w.phase === 'hub');
