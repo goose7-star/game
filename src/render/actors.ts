@@ -95,6 +95,8 @@ export function drawRiveter(g: G, e: Enemy, p: Pose) {
 
 // --------------------------------------------------------------------------------------------------- Manechin
 export function drawDummy(g: G, e: Enemy, p: Pose) {
+  if (e.ai.valve) return drawValve(g, e, p);
+  if (e.ai.target) return drawTarget(g, e, p);
   begin(g, p.x, p.y, p.sx, p.sy);
   const flash = p.flash;
   g.fillStyle(0x0a0706, 1); g.fillRect(-5, -58, 10, 58);
@@ -109,6 +111,42 @@ export function drawDummy(g: G, e: Enemy, p: Pose) {
   g.lineStyle(3, PAL.spearGlow, k);
   g.beginPath(); g.arc(0, -86, 8, -0.4, Math.PI * 1.35, false); g.strokePath();
   g.fillStyle(PAL.spearGlow, k); g.fillTriangle(-9, -93, -1, -96, -3, -86);
+  end(g);
+}
+
+/** Supapă de cuptor (obiectiv în Cuptoare): țeavă de bronz cu roată și manometru incandescent. */
+function drawValve(g: G, e: Enemy, p: Pose) {
+  begin(g, p.x, p.y, p.sx, p.sy);
+  const fl = p.flash, hot = 0.6 + 0.4 * Math.sin(p.t * 6 + e.id);
+  g.fillStyle(0x0a0706, 1); g.fillRoundedRect(-16, -22, 32, 22, 4);
+  g.fillStyle(F(fl, 0x4a3c32), 1); g.fillRoundedRect(-14, -20, 28, 18, 3);
+  g.fillStyle(0x0a0706, 1); g.fillRect(-8, -56, 16, 36);
+  g.fillStyle(F(fl, PAL.bronzeDark), 1); g.fillRect(-6, -54, 12, 34);
+  g.fillStyle(F(fl, PAL.bronze), 1); g.fillRect(-6, -54, 4, 34);
+  // Roata cu spițe.
+  g.lineStyle(7, 0x0a0706, 1); g.strokeEllipse(0, -62, 40, 22);
+  g.lineStyle(3.5, F(fl, PAL.bronzeHot), 1); g.strokeEllipse(0, -62, 40, 22);
+  g.lineStyle(3, F(fl, PAL.bronze), 1); g.lineBetween(-18, -62, 18, -62); g.lineBetween(0, -70, 0, -54);
+  // Manometru.
+  g.fillStyle(0x0a0706, 1); g.fillCircle(14, -40, 10);
+  g.fillStyle(F(fl, 0xffd27a), hot); g.fillCircle(14, -40, 7);
+  g.lineStyle(2, 0x3a1c08, 1); g.lineBetween(14, -40, 18, -44);
+  end(g);
+}
+
+/** Țintă de antrenament (Altar): disc cu inele aurii pe un stâlp. */
+function drawTarget(g: G, e: Enemy, p: Pose) {
+  begin(g, p.x, p.y, p.sx, p.sy);
+  const fl = p.flash;
+  g.fillStyle(0x0a0706, 1); g.fillRect(-5, -50, 10, 50);
+  g.fillStyle(F(fl, 0x6b5a48), 1); g.fillRect(-3, -48, 6, 48);
+  g.fillStyle(0x0a0706, 1); g.fillEllipse(0, -62, 52, 52);
+  g.fillStyle(F(fl, 0x3a2e26), 1); g.fillEllipse(0, -62, 48, 48);
+  g.fillStyle(F(fl, PAL.bronze), 1); g.fillEllipse(0, -62, 36, 36);
+  g.fillStyle(F(fl, 0x24190f), 1); g.fillEllipse(0, -62, 26, 26);
+  g.fillStyle(F(fl, PAL.relic), 1); g.fillEllipse(0, -62, 16, 16);
+  g.fillStyle(F(fl, 0x24190f), 1); g.fillEllipse(0, -62, 8, 8);
+  g.fillStyle(F(fl, 0xffffff), 1); g.fillCircle(0, -62, 2.4);
   end(g);
 }
 
@@ -226,8 +264,8 @@ export function drawHero(g: G, h: Hero, p: Pose, time: number, spearHeld: boolea
 }
 
 // ------------------------------------------------------------------------------------------------- Clopotul
-export function drawBell(g: G, time: number, swing: number, lit: number) {
-  const R = CFG.arena.bellRadius;
+export function drawBell(g: G, time: number, swing: number, lit: number, radius: number = CFG.arena.bellRadius) {
+  const R = radius;
   const sw = Math.sin(time * 9) * 5 * swing;
   const H = R * 2.15;
   // Umbra și soclul de turnare.

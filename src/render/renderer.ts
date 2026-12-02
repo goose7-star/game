@@ -5,10 +5,11 @@
 import Phaser from 'phaser';
 import { toScreen } from '../iso';
 import { CFG } from '../sim/config';
-import type { Enemy, GameEvent, Telegraph, Vec } from '../sim/types';
+import type { Enemy, GameEvent, Hazard, Telegraph, Vec } from '../sim/types';
 import type { Player, World } from '../sim/world';
 import { PAL, hex } from './palette';
-import { drawAnim, drawStatic } from './arena';
+import { drawAnim, drawStatic, roomKindOf } from './arena';
+import { drawAltar, drawFurnace, drawGate, drawPillar, type JetView } from './props';
 import { drawBell, drawBoss, drawDummy, drawGrunt, drawHero, drawRiveter, sdir, type Pose } from './actors';
 
 export { PAL };
@@ -25,7 +26,9 @@ interface Particle {
 }
 interface Ring { x: number; y: number; r0: number; r1: number; life: number; max: number; color: number; w: number }
 interface Dying { e: Enemy; t: number; x: number; y: number }
-interface FloorFx { x: number; y: number; t: number; max: number; kind: 'spawn' | 'crack'; color: number; r: number }
+interface FloorFx { x: number; y: number; t: number; max: number; kind: 'spawn' | 'crack' | 'glyph' | 'scorch'; color: number; r: number }
+interface BoltFx { a: Vec; b: Vec; chain: boolean; life: number; max: number; color: number }
+const RUNE_NAME: Record<string, string> = { chain_bolt: 'Fulger în lanț', explosive_seal: 'Jar exploziv' };
 
 export class Renderer {
   private back: G; private anim: G; private ground: G; private actorsBack: G; private bellG: G;
@@ -45,6 +48,11 @@ export class Renderer {
   private spearTrails = new Map<string, { x: number; y: number; life: number }[]>();
   private spearStates = new Map<string, string>();
   private lastW: World | null = null;
+  private bolts: BoltFx[] = [];
+  private staticKey = '';
+  private gateK = 0;
+  private obsAlpha = new Map<number, number>();
+  private wasOpen = false;
   private shake = 0;
   private time = 0;
   private bellSwing = 0;
@@ -61,11 +69,10 @@ export class Renderer {
     };
     this.back = mk(0); this.anim = mk(0.5, true); this.ground = mk(1); this.actorsBack = mk(3);
     this.bellG = mk(4); this.actorsFront = mk(5); this.glow = mk(6, true); this.top = mk(7);
-    drawStatic(this.back);
   }
 
   reset(_w: World) {
-    this.lastW = _w;
+    this.lastW = _w; this.staticKey = ''; this.bolts = []; this.gateK = 0; this.obsAlpha.clear();
     for (const t of this.texts) t.t.destroy();
     for (const l of this.labels.values()) l.destroy();
     this.labels.clear();
@@ -87,6 +94,14 @@ export class Renderer {
           const col = ret ? '#9ff4ff' : e.source === 'ember' ? '#ffc04a' : e.source === 'throw' ? '#ffffff' : '#ffe9c0';
           this.floatText(e.pos, String(e.amount), col, ret ? 30 : e.heavy ? 24 : e.source === 'ember' ? 14 : 19, ret ? 2.0 : 1.5);
           if (ret) this.floatText({ x: e.pos.x, y: e.pos.y }, 'RETUR', '#4fe3ff', 11, 1.2, 22);
+          if (e.source === 'bolt' || e.source === 'seal' || e.source === 'fire' || e.source === 'shard') {
+            const c = e.source === 'bolt' ? '#bff6ff' : e.source === 'seal' ? '#ffd24a' : '#ff9a4a';
+            this.floatText(e.pos, String(e.amount), c, e.source === 'seal' ? 15 : 21, 1.5);
+            this.sq.set(e.enemyId, 0.7);
+            const sc = e.source === 'bolt' ? PAL.spearGlow : e.source === 'seal' ? PAL.ember : PAL.lavaCore;
+            this.sparks(e.pos, z, sc, e.source === 'seal' ? 4 : 10, 240); if (e.source === 'bolt') this.sparks(e.pos, z, 0xffffff, 5, 300);
+            break;
+          }
           if (e.source === 'ember') { this.sparks(e.pos, z, 0xffb02e, 3, 90); break; }
           this.sq.set(e.enemyId, 1);
           if (ret) {
@@ -152,7 +167,7 @@ export class Renderer {
           this.sparks(e.pos, 10, bell ? PAL.bronzeHot : wall ? 0xcfd8dc : PAL.spearGlow, bell ? 18 : 10, 220);
           this.debris(e.pos, 4, wall ? 0x5a4a3c : 0x4a3d33, 6);
           this.ring(e.pos, 6, 54, 0.4, PAL.spearGlow, 4, 2); this.ring(e.pos, 6, 90, 0.6, PAL.spearGlow, 2, 2);
-          if (bell) { this.bellSwing = 1; this.ring({ x: 0, y: 0 }, CFG.arena.bellRadius, 260, 0.7, PAL.bronzeHot, 5, 2); }
+          if (bell) { this.bellSwing = 1; this.ring({ x: 0, y: 0 }, this.bellR(), 260, 0.7, PAL.bronzeHot, 5, 2); }
           this.shake = Math.max(this.shake, bell ? 5 : 2.5);
           break;
         }
@@ -187,7 +202,7 @@ export class Renderer {
         case 'bellToll':
           this.bellSwing = e.strong ? 2 : 1;
           this.shake = Math.max(this.shake, e.strong ? 12 : 5);
-          this.ring({ x: 0, y: 0 }, CFG.arena.bellRadius, e.strong ? 520 : 300, e.strong ? 1.1 : 0.8, PAL.bronzeHot, e.strong ? 8 : 5, 60);
+          this.ring({ x: 0, y: 0 }, this.bellR(), e.strong ? 520 : 300, e.strong ? 1.1 : 0.8, PAL.bronzeHot, e.strong ? 8 : 5, 60);
           this.sparks({ x: 0, y: 0 }, 130, PAL.bronzeHot, e.strong ? 40 : 14, 320);
           if (e.strong) { this.zoomPunch = 0.03; this.scene.cameras.main.flash(180, 255, 190, 100, false); }
           break;
@@ -214,10 +229,87 @@ export class Renderer {
         case 'phase':
           if (e.phase === 'victory') for (let i = 0; i < 6; i++) this.sparks({ x: (Math.random() - 0.5) * 300, y: (Math.random() - 0.5) * 300 }, 40, PAL.relic, 20, 420);
           break;
+        case 'bolt': {
+          const col = e.pid === undefined || this.isLocal(e.pid) ? PAL.spearGlow : this.acc(e.pid);
+          this.bolts.push({ a: { x: e.from.x, y: e.from.y }, b: { x: e.to.x, y: e.to.y }, chain: e.chain, life: 0.3, max: 0.3, color: col });
+          this.sparks(e.to, 28, 0xffffff, 12, 340); this.sparks(e.to, 28, col, 10, 280); this.sparks(e.to, 28, PAL.bronzeHot, 5, 200);
+          this.ring(e.to, 6, 62, 0.3, col, 4, 24); this.ring(e.to, 4, 36, 0.2, 0xffffff, 3, 24);
+          this.floorFx.push({ x: e.to.x, y: e.to.y, t: 0, max: 0.9, kind: 'scorch', color: col, r: 34 });
+          if (!e.chain) this.sparks(e.from, 34, col, 8, 220);
+          this.shake = Math.max(this.shake, 3);
+          break;
+        }
+        case 'sealPlace': {
+          const c = this.acc(e.pid);
+          this.floorFx.push({ x: e.pos.x, y: e.pos.y, t: 0, max: 0.7, kind: 'glyph', color: c, r: e.radius });
+          this.ring(e.pos, 10, e.radius * 1.15, 0.45, c, 5, 2); this.sparks(e.pos, 6, PAL.ember, 24, 260); this.sparks(e.pos, 6, c, 10, 200);
+          this.bump(e.pid, 0.5);
+          break;
+        }
+        case 'sealExpire':
+          for (let i = 0; i < 8; i++) this.particles.push(this.mkP({ x: e.pos.x + (Math.random() - 0.5) * 80, y: e.pos.y + (Math.random() - 0.5) * 40 }, 4, 0, 0, 40 + Math.random() * 50, 0.9, 0x6a5a4c, 4, 'mote', -10));
+          this.sparks(e.pos, 6, PAL.ember, 8, 140);
+          break;
+        case 'sealExplode': {
+          const c = this.acc(e.pid);
+          this.ring(e.pos, 10, e.radius * 1.2, 0.55, 0xffffff, 9, 8); this.ring(e.pos, 10, e.radius, 0.45, PAL.ember, 6, 8); this.ring(e.pos, 10, e.radius * 0.8, 0.4, c, 4, 8);
+          this.sparks(e.pos, 14, PAL.ember, 46, 460); this.sparks(e.pos, 14, 0xffffff, 18, 520); this.debris(e.pos, 12, 0x3a2f28, 14);
+          this.floorFx.push({ x: e.pos.x, y: e.pos.y, t: 0, max: 1.0, kind: 'crack', color: PAL.ember, r: e.radius * 0.8 });
+          this.shake = Math.max(this.shake, 11); this.zoomPunch = Math.max(this.zoomPunch, 0.025);
+          break;
+        }
+        case 'ignite':
+          this.floatText(e.pos, 'APRINS', '#ffb02e', 15, 1.4, 56); this.sparks(e.pos, 26, PAL.ember, 22, 260); this.sparks(e.pos, 26, 0xff7a1a, 12, 200);
+          this.ring(e.pos, 6, 50, 0.3, PAL.ember, 4, 20); this.sq.set(e.enemyId, 0.8);
+          break;
+        case 'gateOpen':
+          this.ring(e.pos, 10, 160, 0.8, PAL.relic, 6, 4); this.ring(e.pos, 10, 100, 0.6, 0xffffff, 4, 4);
+          this.sparks(e.pos, 40, PAL.relic, 44, 380); this.shake = Math.max(this.shake, 4);
+          this.floatText(e.pos, 'Poarta s-a deschis', '#ffd27a', 20, 1.6, 150);
+          break;
+        case 'roomEnter':
+          this.staticKey = ''; this.floorFx = []; this.particles = []; this.rings = []; this.bolts = []; this.dying = []; this.gateK = 0; this.obsAlpha.clear();
+          this.scene.cameras.main.fadeIn(600, 10, 8, 7);
+          break;
+        case 'bellCrack': {
+          const R = this.bellR();
+          this.bellSwing = 3; this.shake = 26; this.zoomPunch = 0.06;
+          this.scene.cameras.main.flash(420, 255, 200, 120, false);
+          for (let i = 0; i < 5; i++) this.ring(e.pos, 20, 300 + i * 90, 0.8 + i * 0.18, i % 2 ? 0xffffff : PAL.bronzeHot, 8, 6);
+          this.sparks({ x: 0, y: 0 }, 120, PAL.bronzeHot, 90, 560); this.sparks({ x: 0, y: 0 }, 140, 0xffffff, 40, 620);
+          this.debris({ x: 0, y: 0 }, 130, PAL.bossMetal, 40); this.debris({ x: 0, y: 0 }, 130, PAL.bronze, 24);
+          this.floorFx.push({ x: 0, y: 0, t: 0, max: 1.6, kind: 'crack', color: PAL.bronzeHot, r: Math.max(R, 120) * 1.6 });
+          this.floatText({ x: 0, y: 0 }, 'CLOPOTUL SE CRAPĂ', '#ffd27a', 30, 2.2, 250);
+          break;
+        }
+        case 'revive':
+          this.ring(e.pos, 8, 110, 0.7, PAL.relic, 6, 14); this.ring(e.pos, 8, 70, 0.5, this.acc(e.by), 4, 14);
+          this.sparks(e.pos, 20, PAL.relic, 34, 340); this.sparks(e.pos, 20, this.acc(e.by), 14, 260);
+          this.floatText(e.pos, 'RIDICAT', '#ffe9a0', 20, 1.6, 90);
+          break;
+        case 'fireJet':
+          for (let i = 0; i < 3; i++) this.sparks({ x: e.pos.x + e.dir.x * (20 + i * 40), y: e.pos.y + e.dir.y * (20 + i * 40) }, 22, i % 2 ? 0xffffff : PAL.lavaCore, 10, 320);
+          this.shake = Math.max(this.shake, 2.5);
+          break;
+        case 'shardImpact':
+          this.ring(e.pos, 8, e.radius * 1.5, 0.4, 0xffffff, 7, 4); this.ring(e.pos, 8, e.radius * 1.1, 0.35, PAL.bronzeHot, 5, 4);
+          this.debris(e.pos, 10, PAL.bossMetal, 16); this.debris(e.pos, 10, 0x3a2f28, 10); this.sparks(e.pos, 10, PAL.bronzeHot, 20, 380);
+          this.floorFx.push({ x: e.pos.x, y: e.pos.y, t: 0, max: 1.2, kind: 'crack', color: PAL.bronzeHot, r: e.radius * 0.9 });
+          this.shake = Math.max(this.shake, 8);
+          break;
+        case 'runeChosen': {
+          const pp = this.posOf(e.pid), c = this.acc(e.pid);
+          this.ring(pp, 8, 120, 0.7, c, 6, 20); this.ring(pp, 8, 80, 0.5, PAL.relic, 4, 20); this.sparks(pp, 30, PAL.relic, 30, 300);
+          this.floatText(pp, RUNE_NAME[e.rune] ?? 'Rună', '#ffd27a', 18, 1.5, 100);
+          break;
+        }
         default: break; // evenimente necunoscute (adăugate de alți agenți) se ignoră elegant
       }
     }
   }
+
+  /** Raza curentă a clopotului (se micșorează la crăpare); implicit cea din config. */
+  private bellR(): number { return this.lastW?.geom.obstacles.find(o => o.kind === 'bell')?.r ?? CFG.arena.bellRadius; }
 
   private localId(w: World | null = this.lastW): string | undefined {
     if (!w) return undefined;

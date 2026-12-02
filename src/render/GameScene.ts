@@ -1,24 +1,39 @@
-// Scena Phaser: leagă World (simulare) de input, desen, sunet și UI (Atlas integrează; Iris deține desenul).
+// Scena Phaser: leagă sesiunea de rețea (server autoritar + WorldView) de input, desen, sunet și UI.
+// (Atlas integrează; Iris deține desenul; Nexus deține sesiunea.) Simularea NU mai rulează aici: GameServer o
+// rulează (în proces pentru solo / gazdă, în Node sau în browserul gazdei), iar scena citește WorldView.
 import Phaser from 'phaser';
 import { toScreen } from '../iso';
 import { InputController } from '../input';
-import { World } from '../sim/world';
-import type { ModId } from '../sim/types';
+import type { World } from '../sim/world';
+import type { GameEvent, ModId } from '../sim/types';
 import { Renderer } from './renderer';
 import { Sfx } from '../audio/sfx';
 import { Hud } from '../ui/hud';
+import { Session, detectNet, type NetChoice } from '../net/session';
+import type { WorldView } from '../net/snapshot';
+import { Lobby, SessionBadge, getCharId, rememberMatch, type LobbyChoice } from '../ui/lobby';
 
 export class GameScene extends Phaser.Scene {
-  world!: World;
+  session: Session | null = null;
   input2!: InputController;
   renderer2!: Renderer;
   sfx!: Sfx;
   hud!: Hud;
+  lobby!: Lobby;
+  badge!: SessionBadge;
   started = false;
   private camPos = { x: 0, y: 0 };
-  private seed = 1;
+  private net: Promise<NetChoice> | null = null;
+  private drawnGen = -2;
+  private lastStatus = '';
+  private badgeT = 0;
 
   constructor() { super('game'); }
+
+  /** Starea afișată (WorldView al sesiunii curente). */
+  get view(): WorldView | null { return this.session?.view.ready ? this.session.view : null; }
+  /** Compatibilitate: randarea / HUD-ul primesc view-ul cu forma lui World. */
+  get world(): World { return this.session?.view as unknown as World; }
 
   create() {
     this.input.mouse?.disableContextMenu();
@@ -26,44 +41,97 @@ export class GameScene extends Phaser.Scene {
     this.sfx = new Sfx();
     this.renderer2 = new Renderer(this);
     this.hud = new Hud({
-      onStart: () => this.startRun(),
-      onRestart: () => this.startRun(),
-      onChooseMod: (m: ModId) => { this.sfx.unlock(); this.world.chooseMod(m); },
+      onStart: () => this.openLobby(),
+      onRestart: () => this.requestRestart(),
+      onChooseMod: (m: ModId) => { this.sfx.unlock(); this.session?.chooseMod(m); },
       onToggleMute: () => { this.sfx.unlock(); return this.sfx.toggleMute(); },
     });
-    this.newWorld();
+    this.lobby = new Lobby({
+      onChoose: (c, name) => this.choose(c, name),
+      onEnter: () => this.beginPlay(),
+    });
+    this.badge = new SessionBadge();
+    // Rețeaua pentru partidele cu prieteni se detectează din timp (claude.use('room') poate dura).
+    this.net = detectNet();
+    void this.net.then(n => this.lobby.setNet(n.kind));
+    // Fundalul ecranului de titlu: o partidă solo locală, fără input.
+    void this.attach(Session.open({ mode: 'solo', name: 'Vânător', charId: getCharId() }));
     this.hud.showStart();
+    if (new URLSearchParams(location.search).get('join')) this.openLobby();
     this.scale.on('resize', () => this.renderer2.onResize());
     (window as unknown as { __game: unknown }).__game = this.testHook();
   }
 
-  private newWorld() {
-    this.world = new World(this.seed++);
-    const hs = toScreen(this.world.hero.pos.x, this.world.hero.pos.y);
-    this.camPos = { ...hs };
-    this.renderer2.reset(this.world);
+  private async attach(p: Promise<Session>): Promise<Session> {
+    const s = await p;
+    const old = this.session;
+    this.session = s;
+    this.drawnGen = -2;
+    if (old && old !== s) old.close();
+    s.onChange = () => { if (s.status === 'playing' && !s.solo) rememberMatch(s.code); };
+    return s;
   }
 
-  startRun() {
+  private openLobby() {
+    this.sfx.unlock();
+    this.lobby.show();
+  }
+
+  private async choose(c: LobbyChoice, name: string) {
+    const net = c.mode === 'solo' ? undefined : await this.net!;
+    const charId = getCharId(net?.kind === 'bc');
+    const s = await this.attach(Session.open({ mode: c.mode, code: c.mode === 'join' ? c.code : undefined, name, charId, net }));
+    this.started = false;
+    if (c.mode === 'create') this.lobby.showCreated(s.code);
+    else this.beginPlay();
+  }
+
+  private beginPlay() {
+    this.lobby.hide();
     this.sfx.unlock();
     this.sfx.play('start');
-    this.newWorld();
     this.started = true;
     this.input2.reset();
     this.hud.showPlaying();
+    if (this.session && !this.session.solo) rememberMatch(this.session.code);
     this.game.canvas.focus();
+  }
+
+  private requestRestart() {
+    this.sfx.unlock();
+    this.session?.restart();
   }
 
   update(_time: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 1 / 20);
-    const w = this.world;
-    const cam = this.cameras.main;
-
+    const s = this.session;
+    if (s) s.update(dt);
+    const w = this.view;
+    this.badgeT -= dt;
+    if (this.badgeT <= 0) { this.badgeT = 0.25; this.badge.update(this.started ? s : null); }
     for (const k of this.input2.takeUiPresses()) this.handleKey(k);
+    if (!s || !w) return;
 
-    // Camera urmărește eroul (fără rotație), cu o ușoară anticipare spre cursor.
-    const hs = toScreen(w.hero.pos.x, w.hero.pos.y);
-    const as = toScreen(w.hero.aim.x, w.hero.aim.y);
+    // Partidă nouă (prima afișare sau restart): randarea pornește de la zero.
+    if (w.gen !== this.drawnGen) {
+      const first = this.drawnGen === -2;
+      this.drawnGen = w.gen;
+      w.genChanged = false;
+      this.renderer2.reset(w as unknown as World);
+      const hs0 = toScreen(w.hero.pos.x, w.hero.pos.y);
+      if (first) this.camPos = { ...hs0 };
+      if (!first && this.started) { this.sfx.play('start'); this.hud.showPlaying(); this.input2.reset(); }
+    }
+    if (this.started && s.status !== this.lastStatus) {
+      this.lastStatus = s.status;
+      if (s.status === 'closed') { this.started = false; this.lobby.show(); this.hud.showStart(); }
+    }
+
+    const cam = this.cameras.main;
+    // Camera urmărește eroul local (fără rotație), cu o ușoară anticipare spre cursor.
+    const hero = w.hero;
+    const hs = toScreen(hero.pos.x, hero.pos.y);
+    const as = toScreen(hero.aim.x, hero.aim.y);
     const look = { x: (as.x - hs.x) * 0.12, y: (as.y - hs.y) * 0.12 };
     const target = { x: hs.x + Phaser.Math.Clamp(look.x, -90, 90), y: hs.y + Phaser.Math.Clamp(look.y, -60, 60) - 20 };
     // Cu bossul în arenă, camera se apleacă spre el ca să rămână vizibil (eroul rămâne în cadru).
@@ -81,55 +149,75 @@ export class GameScene extends Phaser.Scene {
     cam.setZoom(base * (1 + this.renderer2.zoomPunch));
     cam.centerOn(this.camPos.x, this.camPos.y);
 
+    // Cursorul se reconvertește prin cameră în fiecare cadru (corect și când camera se mișcă).
     const screenToIso = (px: number, py: number) => {
       const p = cam.getWorldPoint(px, py);
       return { x: p.x, y: p.y };
     };
 
     if (this.started && !w.choosingMod && !w.over) {
-      const input = this.input2.sample(screenToIso, w.hero.aim);
-      w.step(dt, input);
+      s.sendInput(this.input2.sample(screenToIso, hero.aim));
     } else {
+      // În meniuri: fără acțiuni și fără mers, dar eroul privește spre cursor.
       this.input2.flushActions();
-      // Ținta se actualizează și în meniuri, ca eroul să privească spre cursor.
-      const input = this.input2.sample(screenToIso, w.hero.aim);
-      w.hero.aim = input.aim;
+      const input = this.input2.sample(screenToIso, hero.aim);
+      s.sendInput({ ...input, move: { x: 0, y: 0 }, meleePressed: false, spearPressed: false, dashPressed: false, skill1Pressed: false, skill2Pressed: false });
     }
 
     const events = w.drainEvents();
-    this.sfx.handle(events, w);
+    const W = w as unknown as World;
+    this.sfx.handle(events, W);
     this.renderer2.handle(events);
-    this.renderer2.draw(w, dt);
-    if (this.started) this.hud.update(w, events);
+    this.renderer2.draw(W, dt);
+    if (this.started) this.hud.update(W, this.personal(events, w));
+  }
+
+  /** HUD-ul primește evenimentele personale (rănire, modificare aleasă) doar pentru jucătorul local. */
+  private personal(events: GameEvent[], w: WorldView): GameEvent[] {
+    return events.filter(e => !(e.type === 'heroHurt' || e.type === 'modChosen') || !e.pid || e.pid === w.pid);
   }
 
   private handleKey(code: string) {
     if (code === 'KeyM') { this.sfx.unlock(); this.hud.setMuted(this.sfx.toggleMute()); }
     if (code === 'KeyH') this.hud.toggleHelp();
-    const w = this.world;
+    const w = this.view;
     if (!this.started) {
-      if (code === 'Enter' || code === 'Space') this.startRun();
+      if ((code === 'Enter' || code === 'Space') && !this.lobby.visible) this.openLobby();
       return;
     }
+    if (!w || !this.session) return;
     if (w.choosingMod) {
-      if (code === 'Digit1') w.chooseMod('split_hook');
-      if (code === 'Digit2') w.chooseMod('ember_chain');
+      if (code === 'Digit1') this.session.chooseMod('split_hook');
+      if (code === 'Digit2') this.session.chooseMod('ember_chain');
       return;
     }
-    if (w.over && (code === 'KeyR' || code === 'Enter')) this.startRun();
-    else if (code === 'KeyR' && this.hud.confirmRestart()) this.startRun();
+    if (w.over && (code === 'KeyR' || code === 'Enter')) this.requestRestart();
+    else if (code === 'KeyR' && this.hud.confirmRestart()) this.requestRestart();
   }
 
   /** Hook de test pentru Vega (observare) + scurtături de depanare documentate. */
   private testHook() {
     const scene = this;
     return {
-      get world() { return scene.world; },
+      /** Starea afișată (WorldView: players, hero, enemies, phase…). */
+      get world() { return scene.session?.view; },
       get started() { return scene.started; },
+      get session() { return scene.session; },
+      get pid() { return scene.session?.pid; },
+      /** Lumea autoritară, doar când serverul rulează în acest browser (solo / gazdă). */
+      get serverWorld() { const s = scene.session; return s?.server?.matches.get(s.code)?.world; },
+      /** Coordonate de lume → pixeli în canvas (pentru teste care dau clic pe ținte). */
+      toCanvas(x: number, y: number) {
+        const cam = scene.cameras.main;
+        const p = toScreen(x, y);
+        return { x: (p.x - cam.worldView.x) * cam.zoom, y: (p.y - cam.worldView.y) * cam.zoom };
+      },
       debug: {
-        /** Sare direct la o fază (pentru testare rapidă). */
-        skipTo: (phase: string) => (scene.world as unknown as { debugSkipTo?: (p: string) => void }).debugSkipTo?.(phase),
-        god: (on = true) => { scene.world.hero.maxHp = on ? 99999 : 100; scene.world.hero.hp = scene.world.hero.maxHp; },
+        /** Sare direct la o fază (pentru testare rapidă). Trece prin server (mesaj `debug`). */
+        skipTo: (phase: string) => scene.session?.debug('skipTo', phase),
+        god: (on: boolean | 'all' = true) => scene.session?.debug('god', on),
+        clear: () => scene.session?.debug('clear'),
+        spawn: (kind: string, x: number, y: number, passive = false) => scene.session?.debug('spawn', { kind, x, y, passive }),
       },
     };
   }
