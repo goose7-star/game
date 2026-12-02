@@ -27,6 +27,7 @@ export class GameScene extends Phaser.Scene {
   private drawnGen = -2;
   private lastStatus = '';
   private badgeT = 0;
+  private rememberT = 0;
 
   constructor() { super('game'); }
 
@@ -59,6 +60,10 @@ export class GameScene extends Phaser.Scene {
     this.hud.showStart();
     if (new URLSearchParams(location.search).get('join')) this.openLobby();
     this.scale.on('resize', () => this.renderer2.onResize());
+    // Fila ascunsă / fără focus: rAF se oprește, deci oprim eroul pe server imediat (altfel ar merge în continuare).
+    const halt = () => { const s = this.session; if (s && this.started) s.sendInput({ move: { x: 0, y: 0 }, aim: s.view.localAim ?? s.view.hero.aim, meleePressed: false, spearPressed: false, dashPressed: false }); };
+    document.addEventListener('visibilitychange', () => { if (document.hidden) halt(); });
+    window.addEventListener('blur', halt);
     (window as unknown as { __game: unknown }).__game = this.testHook();
   }
 
@@ -105,10 +110,16 @@ export class GameScene extends Phaser.Scene {
   update(_time: number, deltaMs: number) {
     const dt = Math.min(deltaMs / 1000, 1 / 20);
     const s = this.session;
-    if (s) s.update(dt);
+    // Ceasul rețelei folosește timpul real (necapat): la FPS mic, starea afișată nu rămâne în urmă.
+    if (s) s.update(Math.min(deltaMs / 1000, 1));
     const w = this.view;
     this.badgeT -= dt;
-    if (this.badgeT <= 0) { this.badgeT = 0.25; this.badge.update(this.started ? s : null); }
+    if (this.badgeT <= 0) {
+      this.badgeT = 0.25;
+      this.badge.update(this.started ? s : null);
+      // „Reia partida” după reîncărcare: ținem minte partida cât timp jucăm.
+      if (this.started && s && !s.solo && s.status === 'playing' && (this.rememberT -= 0.25) <= 0) { this.rememberT = 3; rememberMatch(s.code); }
+    }
     for (const k of this.input2.takeUiPresses()) this.handleKey(k);
     if (!s || !w) return;
 

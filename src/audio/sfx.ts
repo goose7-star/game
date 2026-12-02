@@ -12,6 +12,7 @@ export class Sfx {
   private noiseBuf: AudioBuffer | null = null;
   private last = new Map<string, number>();
   private voices = 0;
+  private jetState = new WeakMap<object, string>();
   /** Multiplicator de volum pentru evenimentul curent (sunetele colegului sunt mai încet). */
   private mul = 1;
   muted = false;
@@ -137,7 +138,13 @@ export class Sfx {
   handle(events: GameEvent[], w: World) {
     if (!this.ctx) return;
     const lid = (w as unknown as { localPid?: string }).localPid ?? w.players[0]?.id;
-    const heroEv = new Set(['spearThrow', 'spearRecall', 'spearCatch', 'spearEmbed', 'dash', 'melee', 'hook', 'hookRelease', 'emberDrop']);
+    const heroEv = new Set(['spearThrow', 'spearRecall', 'spearCatch', 'spearEmbed', 'dash', 'melee', 'hook', 'hookRelease', 'emberDrop', 'bolt', 'sealPlace']);
+    for (const hz of w.hazards) {
+      if (hz.kind !== 'firejet') continue;
+      const was = this.jetState.get(hz);
+      if (hz.state === 'warn' && was !== 'warn' && this.ok('jetwarn', 0.15)) { this.tone(180, 0.9, 'sawtooth', 0.07, 520, 0, 0.3); this.noise(0.9, 0.08, 'bandpass', 400, 1800, 2, 0, 0.4); }
+      this.jetState.set(hz, hz.state);
+    }
     for (const e of events) {
       this.mul = heroEv.has(e.type) && e.pid !== undefined && e.pid !== lid ? 0.35 : 1;
       switch (e.type) {
@@ -167,6 +174,8 @@ export class Sfx {
             this.tone(880, 0.35, 'triangle', 0.14, 0, 0.005); this.tone(1330, 0.3, 'sine', 0.1, 0, 0.005); this.tone(220, 0.15, 'sawtooth', 0.1, 120);
           } else if (e.source === 'throw') { this.noise(0.07, 0.3, 'bandpass', 1500, 600, 1.5); this.tone(180, 0.1, 'square', 0.12, 90); }
           else if (e.source === 'ember') { this.noise(0.1, 0.1, 'highpass', 4000); }
+          else if (e.source === 'bolt') { this.noise(0.08, 0.25, 'highpass', 4000); this.tone(700, 0.1, 'square', 0.08, 200); }
+          else if (e.source === 'seal' || e.source === 'fire') { this.noise(0.06, 0.12, 'bandpass', 1500, 700); }
           else if (e.source === 'melee') { this.noise(0.06, 0.3, 'lowpass', 2600, 500); this.tone(150, 0.09, 'square', 0.14, 70); }
           else { this.noise(0.08, 0.25, 'lowpass', 2000, 400); this.tone(120, 0.1, 'square', 0.1, 60); }
           break;
@@ -208,6 +217,38 @@ export class Sfx {
         case 'hook': this.noise(0.05, 0.3, 'bandpass', 2500, 0, 4); this.tone(1300, 0.18, 'sawtooth', 0.12, 500); this.tone(160, 0.12, 'square', 0.15, 80); break;
         case 'hookRelease': this.tone(400, 0.1, 'square', 0.1, 150); this.noise(0.08, 0.2, 'highpass', 3000); break;
         case 'emberDrop': if (this.ok('ember', 0.12)) this.noise(0.12, 0.06, 'highpass', 3500 + Math.random() * 2000); break;
+        case 'bolt': {
+          // Trăsnet: pocnet de zgomot, crăpătură ascuțită descendentă și bâzâit de arc electric (mai subțire la sărituri).
+          this.noise(0.09, e.chain ? 0.3 : 0.45, 'highpass', 2500, 7000, 0.8);
+          this.tone(2200, 0.16, 'sawtooth', 0.12, 260); this.tone(110, 0.25, 'sawtooth', 0.14, 50);
+          for (let i = 0; i < 5; i++) this.tone(1500 + ((i * 731) % 1200), 0.04, 'square', 0.05, 0, 0.02 + i * 0.03);
+          this.noise(0.4, 0.12, 'bandpass', 3000, 800, 4, 0.05);
+          break;
+        }
+        case 'sealPlace': this.noise(0.5, 0.25, 'bandpass', 300, 1800, 1.5, 0, 0.1); this.tone(180, 0.5, 'triangle', 0.16, 420); this.tone(660, 0.6, 'sine', 0.08, 0, 0.1); this.noise(0.15, 0.2, 'lowpass', 1200, 300); break;
+        case 'sealExpire': this.noise(0.4, 0.14, 'highpass', 3000, 1500); this.tone(300, 0.3, 'sine', 0.06, 100); break;
+        case 'sealExplode':
+          this.tone(90, 0.7, 'sine', 0.6, 28); this.noise(0.5, 0.55, 'lowpass', 2800, 150); this.noise(0.2, 0.3, 'bandpass', 1800, 600, 1);
+          this.tone(300, 0.4, 'sawtooth', 0.12, 60); break;
+        case 'ignite': this.noise(0.3, 0.2, 'bandpass', 500, 2200, 1.2); this.tone(220, 0.25, 'sawtooth', 0.08, 500); break;
+        case 'gateOpen':
+          for (let i = 0; i < 10; i++) this.noise(0.04, 0.2, 'highpass', 3000 + (i % 3) * 600, 0, 1, i * 0.07);
+          this.tone(60, 1.2, 'sawtooth', 0.15, 110, 0, 0.2); this.bell(196, 2.4, 0.3, false); this.tone(784, 1.0, 'triangle', 0.1, 0, 0.5);
+          break;
+        case 'roomEnter': this.tone(55, 1.6, 'sine', 0.3, 40); this.noise(1.0, 0.1, 'lowpass', 400, 120, 1, 0, 0.3); this.bell(110, 2.5, 0.2, false); break;
+        case 'bellCrack':
+          // Momentul sonor mare: bubuitură, crăpătură de metal, clopot dezacordat și surpare.
+          this.tone(34, 2.8, 'sine', 0.8, 22); this.tone(52, 1.6, 'sawtooth', 0.3, 24);
+          this.noise(0.16, 0.9, 'bandpass', 3500, 900, 1);
+          this.bell(78, 7.5, 0.8); this.bell(73.5, 6, 0.5);
+          for (let i = 0; i < 12; i++) this.noise(0.05, 0.3, 'bandpass', 2000 + (i * 977) % 3500, 600, 5, 0.1 + i * 0.07);
+          this.noise(1.8, 0.4, 'lowpass', 1600, 60, 1, 0.15);
+          break;
+        case 'revive': [392, 523, 659, 784].forEach((f, i) => this.tone(f, 0.9, 'triangle', 0.13, 0, i * 0.09)); this.tone(98, 0.6, 'sine', 0.25, 0); break;
+        case 'fireJet': if (this.ok('jet', 0.1)) { this.noise(1.0, 0.3, 'bandpass', 500, 1400, 0.8, 0, 0.05); this.tone(70, 1.0, 'sawtooth', 0.12, 45); } break;
+        case 'shardImpact': if (this.ok('shard', 0.05)) { this.tone(70, 0.4, 'sine', 0.45, 30); this.noise(0.35, 0.4, 'lowpass', 3000, 300); for (let i = 0; i < 4; i++) this.tone(1800 + i * 400, 0.1, 'triangle', 0.05, 900, 0.03 * i); } break;
+        case 'runeChosen': this.play('choose'); this.tone(1568, 0.8, 'sine', 0.08, 0, 0.1); break;
+        case 'modeChanged': this.tone(e.takeover ? 880 : 620, 0.12, 'triangle', 0.1, e.takeover ? 1200 : 440); break;
         case 'modChosen': this.play('choose'); break;
         case 'phase':
           if (e.phase === 'victory') this.play('victory');

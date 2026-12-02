@@ -213,6 +213,9 @@ export class World {
       if (inp) p.lastInput = inp;
       else p.lastInput = { ...p.lastInput, meleePressed: false, spearPressed: false, dashPressed: false, skill1Pressed: false, skill2Pressed: false };
       if (!p.connected) p.lastInput = { ...emptyInput(), aim: p.lastInput.aim };
+      // Preluarea controlului: în auto-dungeon, o tastă de deplasare apăsată de om trece imediat pe manual
+      // (înainte de hitstop, ca schimbarea să se vadă în același cadru).
+      if (p.mode === 'auto_dungeon' && inp?.manual && (inp.move.x !== 0 || inp.move.y !== 0)) this.setMode(p.id, 'manual', true);
     }
     if (this.over) return;
     if (this.hitstop > 0) {
@@ -226,10 +229,6 @@ export class World {
     for (const p of this.players) {
       this.cur = p;
       p.stats.time = this.time;
-      // Preluarea controlului: în auto-dungeon, o tastă de deplasare apăsată de om trece imediat pe manual.
-      if (p.mode === 'auto_dungeon' && p.lastInput.manual && (p.lastInput.move.x !== 0 || p.lastInput.move.y !== 0)) {
-        this.setMode(p.id, 'manual', true);
-      }
       let inp = p.mode === 'manual' ? p.lastInput : botInput(this, p, p.lastInput, dt);
       if (p.mode === 'manual') p.botStatus = '';
       if (p.choosingMod) inp = { ...emptyInput(), aim: inp.aim };

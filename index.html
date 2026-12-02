@@ -51,7 +51,7 @@
     #boss .bar::after { content: ''; position: absolute; left: 50%; top: 0; bottom: 0; width: 2px; background: rgba(0,0,0,.8); }
     #objective { display: inline-block; padding: 5px 14px; font-size: 15px; }
     #objective b { color: var(--gold); font-weight: normal; }
-    #hud-msg { margin-top: 8px; font-size: 17px; text-shadow: 0 2px 4px #000; transition: opacity .5s; opacity: 0; color: #fff1d6; }
+    #hud-msg { position: absolute; left: 50%; top: 24%; transform: translateX(-50%); max-width: 70vw; text-align: center; font-size: 18px; padding: 4px 12px; background: rgba(10,6,4,.55); border-radius: 3px; text-shadow: 0 2px 4px #000; transition: opacity .5s; opacity: 0; color: #fff1d6; }
 
     #hud-help { position: absolute; left: 16px; bottom: 16px; padding: 10px 14px; font-size: 13px; line-height: 1.7; display: none; }
     #hud-help kbd { display: inline-block; min-width: 18px; text-align: center; padding: 0 5px; margin-right: 6px; background: #2a1f18; border: 1px solid #6a4a30; border-radius: 3px; color: #ffd9a0; font: 12px Georgia, serif; }
@@ -91,6 +91,37 @@
     .stats .v { font-size: 28px; color: #fff1d6; }
     .stats .k { font-size: 11px; letter-spacing: .12em; text-transform: uppercase; color: var(--dim); }
     .tip { margin: 14px auto 0; max-width: 520px; padding: 10px 14px; border: 1px dashed #8a6a40; color: #ffd9a0; font-size: 15px; }
+
+    .skills { display: flex; align-items: center; gap: 8px; margin-top: 10px; flex-wrap: wrap; }
+    .skill { position: relative; width: 44px; height: 44px; background: #1b1411; border: 1px solid #3a2c22; border-radius: 4px; overflow: hidden; display: flex; align-items: center; justify-content: center; }
+    .skill svg { width: 26px; height: 26px; opacity: .55; }
+    .skill.ready { border-color: var(--cyan); box-shadow: 0 0 8px rgba(79,227,255,.35); }
+    .skill.ready svg { opacity: 1; }
+    #sk-e.ready { border-color: #ffd24a; box-shadow: 0 0 8px rgba(255,210,74,.35); }
+    .skill .k { position: absolute; left: 3px; top: 1px; font-size: 11px; color: #ffd9a0; z-index: 2; text-shadow: 0 1px 2px #000; }
+    .skill .cd { position: absolute; left: 0; right: 0; bottom: 0; height: 0; background: rgba(0,0,0,.72); z-index: 1; }
+    .skill .n { position: absolute; inset: 0; text-align: center; line-height: 44px; font-size: 14px; z-index: 3; text-shadow: 0 1px 3px #000; color: #fff; }
+    .skill .rb { position: absolute; right: 3px; bottom: 0; font-size: 12px; color: #ffd27a; z-index: 3; text-shadow: 0 1px 2px #000; }
+    .skill.runed { outline: 1px solid rgba(255,210,122,.7); }
+    .runes { display: flex; flex-direction: column; gap: 3px; }
+    .rchip { font-size: 11px; padding: 1px 6px; border: 1px solid #8a6a40; border-radius: 2px; color: #ffe9a0; background: #1b1411; }
+    .rchip.hook { border-color: rgba(79,227,255,.7); color: #cdf8ff; }
+    #hud-tr { position: absolute; right: 16px; top: 112px; width: 250px; padding: 8px 10px; display: none; }
+    #hud-tr .lbl span:last-child { color: #9ff4ff; text-transform: none; letter-spacing: 0; }
+    .modes { display: flex; gap: 4px; margin-top: 6px; }
+    .mbtn { pointer-events: auto; flex: 1; font: inherit; font-size: 11px; padding: 4px 2px; color: var(--dim); background: #1b1411; border: 1px solid #3a2c22; border-radius: 2px; cursor: pointer; }
+    .mbtn:hover { border-color: var(--bronze-hot); color: #ffd9a0; }
+    .mbtn.on { color: #fff1d6; border-color: var(--cyan); background: #0f2c36; }
+    #hud-down { position: absolute; left: 50%; bottom: 90px; transform: translateX(-50%); padding: 10px 18px; display: none; text-align: center; font-size: 17px; width: 320px; color: #ffd9a0; }
+    #hud-down .bar { margin: 8px 0 0; }
+    #room-name { font-size: 12px; letter-spacing: .22em; text-transform: uppercase; color: var(--dim); margin-bottom: 4px; text-shadow: 0 1px 3px #000; }
+    #gate-msg { display: none; margin-top: 6px; font-size: 16px; color: var(--gold); text-shadow: 0 2px 4px #000; }
+    #boss.p2 .nm { color: #ff9a5a; }
+    #boss.p2 .bar > i { background: linear-gradient(#ff8a4a, #a8300e); }
+    #screen.light { background: radial-gradient(ellipse at center, rgba(14,8,5,.45), rgba(5,3,2,.7)); }
+    .scr.end { background: rgba(8,5,3,.92); border: 1px solid rgba(184,116,42,.5); border-radius: 4px; padding: 30px 44px; }
+    .card.ember:hover { border-color: #ffd24a; box-shadow: 0 8px 28px rgba(0,0,0,.7), 0 0 22px rgba(255,210,74,.35); }
+    #hud-help .bolt { color: #bff6ff; } #hud-help .seal { color: #ffe27a; }
   </style>
 </head>
 <body>

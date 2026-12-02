@@ -181,7 +181,11 @@ export class RoomHost {
       if (changed('h')) g.handle.receive({ t: 'hello', v: st.v ?? PROTOCOL_VERSION, charId: st.c, name: st.n, mode: 'join', code: this.code });
       if (changed('i')) g.handle.receive({ t: 'i', ...(st.i as Obj) });
       if (changed('md')) { const a = st.md as unknown[]; g.handle.receive({ t: 'mod', mod: a[1] }); }
-      if (changed('act')) { const a = st.act as unknown[]; g.handle.receive({ t: 'act', fn: a[1], args: a[2] }); }
+      if (changed('act') && Array.isArray(st.act)) {
+        // Coadă scurtă [[seq, fn, args], …]: se aplică doar intrările noi, în ordine.
+        const last = (seen.actSeq as number) ?? 0;
+        for (const a of st.act as unknown[][]) if (Array.isArray(a) && typeof a[0] === 'number' && a[0] > last) { seen.actSeq = a[0]; g.handle.receive({ t: 'act', fn: a[1], args: a[2] }); }
+      }
       if (changed('rs')) g.handle.receive({ t: 'restart' });
       if (changed('dbg')) { const a = st.dbg as unknown[]; g.handle.receive({ t: 'debug', op: a[1], arg: a[2] }); }
       if (changed('pg')) g.handle.receive({ t: 'ping', ts: st.pg });
@@ -217,7 +221,7 @@ export async function roomGuestTransport(api: RoomApiLike, code: string, kind: '
         case 'hello': st.c = msg.charId; st.n = msg.name; st.v = msg.v; st.h = Math.random().toString(36).slice(2, 8); break;
         case 'i': { const { t: _t, ...rest } = msg; st.i = rest; break; }
         case 'mod': st.md = [++seq, msg.mod]; break;
-        case 'act': st.act = [++seq, msg.fn, msg.args]; break;
+        case 'act': st.act = [...((st.act as unknown[]) ?? []), [++seq, msg.fn, msg.args]].slice(-4); break;
         case 'restart': st.rs = ++seq; break;
         case 'debug': st.dbg = [++seq, msg.op, msg.arg ?? null]; break;
         case 'ping': st.pg = msg.ts; break;

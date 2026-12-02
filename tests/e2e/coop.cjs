@@ -120,7 +120,7 @@ function staticServer(dir, port) {
   server.stderr.on('data', d => { serverLog += d; });
   for (let i = 0; i < 100 && !/localhost/.test(serverLog); i++) await sleep(100);
   const URL_WS = `http://localhost:${PORT}/`;
-  const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader'] });
+  const browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows'] });
   let stat;
   try {
     // ───────── WebSocket: două contexte independente ─────────
@@ -142,7 +142,6 @@ function staticServer(dir, port) {
 
     // Mișcare din tastatură.
     const a0 = sa.players.find(p => p.local).pos, b0 = sb.players.find(p => p.local).pos;
-    await A.bringToFront();
     await Promise.all([
       (async () => { await A.keyboard.down('d'); await sleep(700); await A.keyboard.up('d'); })(),
       (async () => { await B.keyboard.down('w'); await sleep(700); await B.keyboard.up('w'); })(),
@@ -210,7 +209,6 @@ function staticServer(dir, port) {
     let sh = await state(H), sg = await state(G);
     check('BC: oaspetele intră cu codul gazdei', sg.code === code2 && sg.kind === 'bc' && sh.players.length === 2 && sg.pid !== sh.pid, `${code2} ${sh.pid}/${sg.pid}`);
     const g0 = sg.players.find(p => p.local).pos;
-    await G.bringToFront();
     await G.keyboard.down('a'); await sleep(700); await G.keyboard.up('a');
     await sleep(700);
     sh = await state(H); sg = await state(G);

@@ -10,7 +10,7 @@ import type { Player, World } from '../sim/world';
 import { PAL, hex } from './palette';
 import { drawAnim, drawStatic, roomKindOf } from './arena';
 import { drawAltar, drawFurnace, drawGate, drawPillar, type JetView } from './props';
-import { drawBell, drawBoss, drawDummy, drawGrunt, drawHero, drawRiveter, sdir, type Pose } from './actors';
+import { drawBell, drawBoss, dummyRole, drawDummy, drawGrunt, drawHero, drawRiveter, sdir, type Pose } from './actors';
 
 export { PAL };
 
@@ -18,6 +18,7 @@ type G = Phaser.GameObjects.Graphics;
 const P = (p: Vec) => toScreen(p.x, p.y);
 const SQ2 = Math.SQRT2;
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
+const hash2 = (a: number, b: number) => { const s = Math.sin(a * 127.1 + b * 311.7) * 43758.5453; return s - Math.floor(s); };
 
 interface FloatText { t: Phaser.GameObjects.Text; life: number; max: number; vy: number; pop: number }
 interface Particle {
@@ -379,6 +380,13 @@ export class Renderer {
     for (const [id, v] of this.sq) { const nv = v * Math.exp(-14 * dt); if (nv < 0.02) this.sq.delete(id); else this.sq.set(id, nv); }
     for (const [id, v] of this.spawnT) { const nv = v - dt; if (nv <= 0) this.spawnT.delete(id); else this.spawnT.set(id, nv); }
 
+    const dg = w.dungeon;
+    const sh = w.geom.shape;
+    const key = `${dg?.roomId ?? ''}|${sh.type === 'circle' ? 'c' + sh.r : 'r' + sh.hw + 'x' + sh.hh}`;
+    if (key !== this.staticKey) {
+      this.staticKey = key; this.back.clear();
+      drawStatic(this.back, w.geom, roomKindOf(w.geom, dg?.roomId));
+    }
     const A = this.anim, g = this.ground, ab = this.actorsBack, af = this.actorsFront, gl = this.glow, t = this.top, bg = this.bellG;
     A.clear(); g.clear(); ab.clear(); af.clear(); gl.clear(); t.clear(); bg.clear();
     drawAnim(A, time);
@@ -394,9 +402,16 @@ export class Renderer {
 
     // Pericole la sol.
     for (const hz of w.hazards) {
-      if (hz.kind === 'ember') this.drawEmber(g, gl, t, hz.pos, hz.radius, hz.life / hz.maxLife);
-      else this.drawWave(g, gl, t, hz.center, hz.r, hz.thickness);
+      switch (hz.kind) {
+        case 'ember': this.drawEmber(g, gl, t, hz.pos, hz.radius, hz.life / hz.maxLife); break;
+        case 'wave': this.drawWave(g, gl, t, hz.center, hz.r, hz.thickness); break;
+        case 'seal': this.drawSeal(g, gl, t, hz, this.accOf(w.players.find(q => q.id === hz.owner), w)); break;
+        case 'firejet': this.drawFirejet(g, gl, t, hz); break;
+        case 'shard': this.drawShard(g, gl, t, hz); break;
+      }
     }
+    this.drawExpeditionGround(g, gl, t, w, lp);
+    this.drawBolts(gl, t, dt);
     // Telegraph-uri: umplere pe sol + contur deasupra.
     for (const e of w.enemies) if (e.telegraph) this.drawTelegraph(g, gl, t, e.telegraph);
 
@@ -423,7 +438,7 @@ export class Renderer {
         const k = 'n' + pl.id; labelsWanted.add(k);
         let l = this.labels.get(k);
         if (!l) { l = this.scene.add.text(0, 0, pl.name, { fontFamily: 'Georgia, serif', fontSize: '13px', color: hex(ac), stroke: '#0a0706', strokeThickness: 4, fontStyle: 'bold' }).setOrigin(0.5).setDepth(9); this.labels.set(k, l); }
-        l.setText(pl.name + (pl.connected ? '' : ' (deconectat)')).setColor(hex(ac)).setPosition(hs.x, hs.y - 84);
+        l.setText(pl.name + (pl.connected ? '' : ' (deconectat)') + (pl.mode !== 'manual' ? ' [auto]' : '')).setColor(hex(ac)).setPosition(hs.x, hs.y - 84);
         const hy = hs.y - 74;
         t.fillStyle(0x000000, 0.8); t.fillRect(hs.x - 21, hy - 1, 42, 6);
         t.fillStyle(ac, 1); t.fillRect(hs.x - 20, hy, 40 * Math.max(0, hero.hp / hero.maxHp), 4);
@@ -456,7 +471,7 @@ export class Renderer {
         else if (e.kind === 'grunt') drawGrunt(gg, e, pose);
         else if (e.kind === 'riveter') drawRiveter(gg, e, pose);
         else drawBoss(gg, e, pose);
-        if (e.hp < e.maxHp && e.kind !== 'boss') this.hpBar(gg, s.x, s.y - (e.kind === 'riveter' ? 84 : e.kind === 'dummy' ? 104 : 46), e.hp / e.maxHp);
+        if (e.hp < e.maxHp && e.kind !== 'boss' && dummyRole(e) !== 'target') this.hpBar(gg, s.x, s.y - (e.kind === 'riveter' ? 84 : e.kind === 'dummy' ? (dummyRole(e) === 'valve' ? 82 : 104) : 46), e.hp / e.maxHp);
       });
       this.enemyExtras(e, s, gl, t);
     }
@@ -473,11 +488,13 @@ export class Renderer {
       });
     }
     this.dying = this.dying.filter(d => d.t > 0);
+    this.pushProps(w, push, occluders, gl, dt);
     behind.sort((a, b) => a.y - b.y); front.sort((a, b) => a.y - b.y);
     for (const d of behind) d.fn();
 
     // Clopotul: devine semitransparent dacă ascunde ceva din spatele lui.
-    const R = CFG.arena.bellRadius, H = R * 2.15;
+    const bellOb = w.geom.obstacles.find(o => o.kind === 'bell');
+    const R = bellOb ? bellOb.r : 0, H = R * 2.15;
     for (const p of w.projectiles) occluders.push(P(p.pos));
     for (const pl of w.players) if (pl.spear.state !== 'held') occluders.push(P(pl.spear.pos));
     for (const e of w.enemies) if (e.telegraph) {
@@ -487,9 +504,9 @@ export class Renderer {
     const hidden = occluders.some(o => o.y < 12 && o.y > -H - 30 && Math.abs(o.x) < R * 1.2);
     this.bellAlpha += ((hidden ? 0.3 : 1) - this.bellAlpha) * (1 - Math.exp(-12 * dt));
     bg.setAlpha(this.bellAlpha);
-    drawBell(bg, time, this.bellSwing, 0);
+    if (bellOb) drawBell(bg, time, this.bellSwing, 0, R);
     // Siluetă punctată a clopotului când e semitransparent, ca reperul să rămână.
-    if (this.bellAlpha < 0.9) { gl.fillStyle(PAL.bronzeHot, 0.06); gl.fillEllipse(0, -H * 0.5, R * 1.8, H); }
+    if (bellOb && this.bellAlpha < 0.9) { gl.fillStyle(PAL.bronzeHot, 0.06); gl.fillEllipse(0, -H * 0.5, R * 1.8, H); }
     for (const d of front) d.fn();
 
     // Proiectile inamice (deasupra, saturate).
@@ -510,6 +527,7 @@ export class Renderer {
     // Sulița și lanțul: mereu în stratul de sus.
     for (const pl of w.players) this.drawSpear(g, gl, t, w, dt, pl, pl.id === lp.id, this.accOf(pl, w));
 
+    for (const e of w.enemies) if (e.alive && e.kind === 'riveter') this.offscreenArrow(t, gl, P(e.pos), PAL.danger, 0.8);
     this.drawParticles(gl, t, dt);
     this.drawRings(gl, dt);
     this.drawMotes(gl, dt);
@@ -556,15 +574,18 @@ export class Renderer {
   private updateLabels(w: World) {
     const want = new Set<string>();
     for (const e of w.enemies) {
-      if (e.kind === 'dummy') {
+      if (e.kind === 'dummy' && e.alive) {
         const k = 'd' + e.id, s = P(e.pos);
         want.add(k);
         let l = this.labels.get(k);
+        const role = dummyRole(e);
+        const txt = role === 'valve' ? 'SUPAPĂ' : role === 'target' ? 'ȚINTĂ — Q sau E' : 'DOAR LA RETUR';
+        const colr = role === 'valve' ? '#ffa23a' : role === 'target' ? '#ffd27a' : '#4fe3ff';
         if (!l) {
-          l = this.scene.add.text(0, 0, 'DOAR LA RETUR', { fontFamily: 'Georgia, serif', fontSize: '11px', color: '#4fe3ff', stroke: '#0a0706', strokeThickness: 3, fontStyle: 'bold' }).setOrigin(0.5).setDepth(9);
+          l = this.scene.add.text(0, 0, txt, { fontFamily: 'Georgia, serif', fontSize: '11px', color: colr, stroke: '#0a0706', strokeThickness: 3, fontStyle: 'bold' }).setOrigin(0.5).setDepth(9);
           this.labels.set(k, l);
         }
-        l.setPosition(s.x, s.y - 116);
+        l.setPosition(s.x, s.y - (dummyRole(e) === 'valve' ? 92 : dummyRole(e) === 'target' ? 94 : 116));
       }
       if (e.kind === 'boss' && (e.state === 'slamRecover' || e.state === 'stunned')) {
         const k = 'b' + e.id, s = P(e.pos);
@@ -591,6 +612,14 @@ export class Renderer {
         gl.fillStyle(f.color, 0.45 * k); gl.fillEllipse(s.x, s.y, f.r * 2.6, f.r * 1.3);
         g.lineStyle(3, f.color, k);
         for (let i = 0; i < 6; i++) { const a = (i / 6) * Math.PI * 2 + 0.4; g.lineBetween(s.x, s.y, s.x + Math.cos(a) * f.r * 1.2, s.y + Math.sin(a) * f.r * 0.6); }
+      } else if (f.kind === 'glyph') {
+        const rr = f.r * (1.2 - 0.2 * k);
+        gl.fillStyle(f.color, 0.35 * k); gl.fillEllipse(s.x, s.y, rr * 2 * SQ2, rr * SQ2);
+        g.lineStyle(3, f.color, k);
+        for (let i = 0; i < 10; i++) { const a = (i / 10) * Math.PI * 2 + (1 - k) * 3, p = P({ x: f.x + Math.cos(a) * rr, y: f.y + Math.sin(a) * rr }), q = P({ x: f.x + Math.cos(a) * rr * 0.72, y: f.y + Math.sin(a) * rr * 0.72 }); g.lineBetween(p.x, p.y, q.x, q.y); }
+      } else if (f.kind === 'scorch') {
+        g.fillStyle(0x000000, 0.45 * k); g.fillEllipse(s.x, s.y, f.r * 2.6, f.r * 1.3);
+        gl.fillStyle(f.color, 0.3 * k); gl.fillEllipse(s.x, s.y, f.r * 2, f.r);
       } else {
         g.lineStyle(4, 0x0a0706, k);
         for (let i = 0; i < 9; i++) {
@@ -605,6 +634,187 @@ export class Renderer {
       }
     }
     this.floorFx = this.floorFx.filter(f => f.t < f.max);
+  }
+
+  private drawSeal(g: G, gl: G, t: G, hz: Extract<Hazard, { kind: 'seal' }>, ac: number) {
+    const s = P(hz.pos), r = hz.radius, k = Math.max(0, hz.life / hz.maxLife), tm = this.time;
+    const rx = r * 2 * SQ2, ry = r * SQ2, fade = Math.min(1, hz.life / 0.6);
+    const blink = hz.explosive && hz.life < 1.2 ? 0.55 + 0.45 * Math.sin(tm * 28) : 1;
+    g.fillStyle(0x140803, 0.5 * fade); g.fillEllipse(s.x, s.y, rx * 1.05, ry * 1.05);
+    g.fillStyle(PAL.ember, 0.16 * fade); g.fillEllipse(s.x, s.y, rx * 0.95, ry * 0.95);
+    g.lineStyle(6, 0x000000, 0.6 * fade); g.strokeEllipse(s.x, s.y, rx, ry);
+    g.lineStyle(3, ac, 0.95 * fade * blink); g.strokeEllipse(s.x, s.y, rx, ry);
+    g.lineStyle(1.5, ac, 0.5 * fade); g.strokeEllipse(s.x, s.y, rx * 0.62, ry * 0.62);
+    gl.lineStyle(10, ac, 0.22 * fade); gl.strokeEllipse(s.x, s.y, rx, ry);
+    gl.fillStyle(0xff8a1a, 0.2 * fade); gl.fillEllipse(s.x, s.y - 3, rx * 0.9, ry * 0.9);
+    // Glife care se rotesc pe inel.
+    const n = hz.explosive ? 10 : 8;
+    for (let i = 0; i < n; i++) {
+      const a = tm * (hz.explosive ? 1.3 : 0.7) + (i * Math.PI * 2) / n;
+      const p = P({ x: hz.pos.x + Math.cos(a) * r, y: hz.pos.y + Math.sin(a) * r }), q = P({ x: hz.pos.x + Math.cos(a) * r * 0.8, y: hz.pos.y + Math.sin(a) * r * 0.8 });
+      g.lineStyle(3, 0x000000, 0.7 * fade); g.lineBetween(p.x, p.y, q.x, q.y);
+      g.lineStyle(2, i % 2 ? 0xffffff : ac, 0.9 * fade); g.lineBetween(p.x, p.y, q.x, q.y);
+      g.fillStyle(PAL.ember, 0.9 * fade); g.fillCircle(p.x, p.y, 2.2);
+    }
+    // Sigiliu central: triunghi dublu (stea) — mai mare și alb-auriu la varianta explozivă.
+    const sr = r * (hz.explosive ? 0.5 : 0.36), rot = tm * 0.6;
+    for (const off of [0, Math.PI]) {
+      g.lineStyle(2.5, hz.explosive ? 0xfff0b0 : ac, 0.9 * fade * blink); g.beginPath();
+      for (let i = 0; i <= 3; i++) { const a = rot + off + (i * Math.PI * 2) / 3, p = P({ x: hz.pos.x + Math.cos(a) * sr, y: hz.pos.y + Math.sin(a) * sr }); if (i) g.lineTo(p.x, p.y); else g.moveTo(p.x, p.y); }
+      g.strokePath();
+    }
+    // Flăcări.
+    for (let i = 0; i < 7; i++) {
+      const a = (i / 7) * Math.PI * 2 + 0.5, rr = r * (0.28 + 0.5 * ((i * 5) % 3) / 3), fl = Math.sin(tm * 14 + i * 2) * 0.5 + 0.5;
+      const p = P({ x: hz.pos.x + Math.cos(a) * rr, y: hz.pos.y + Math.sin(a) * rr }), hgt = (10 + fl * 12) * fade;
+      t.fillStyle(0xff7a1a, 0.85 * fade); t.fillTriangle(p.x - 6, p.y, p.x + 6, p.y, p.x, p.y - hgt);
+      t.fillStyle(0xfff0a0, 0.9 * fade); t.fillTriangle(p.x - 3, p.y, p.x + 3, p.y, p.x, p.y - hgt * 0.6);
+    }
+    if (hz.explosive) {
+      // Fitilul: inel care se strânge spre centru cât timp se scurge; ultima secundă pulsează alb.
+      const f = 0.3 + 0.7 * k;
+      t.lineStyle(3, 0xffffff, 0.85 * fade); t.strokeEllipse(s.x, s.y, rx * f, ry * f);
+      gl.fillStyle(0xffffff, (hz.life < 1 ? 0.25 : 0.1) * blink); gl.fillEllipse(s.x, s.y - 4, rx * 0.5, ry * 0.5);
+    }
+  }
+
+  private drawFirejet(g: G, gl: G, t: G, hz: Extract<Hazard, { kind: 'firejet' }>) {
+    const o = hz.origin, d = hz.dir, n = { x: -d.y, y: d.x }, hw = hz.width / 2;
+    const quad = (L: number, kk = 1, from = 0): Vec[] => [
+      { x: o.x + n.x * hw * kk + d.x * from, y: o.y + n.y * hw * kk + d.y * from }, { x: o.x + n.x * hw * kk + d.x * L, y: o.y + n.y * hw * kk + d.y * L },
+      { x: o.x - n.x * hw * kk + d.x * L, y: o.y - n.y * hw * kk + d.y * L }, { x: o.x - n.x * hw * kk + d.x * from, y: o.y - n.y * hw * kk + d.y * from }];
+    if (hz.state === 'idle') {
+      g.lineStyle(1.5, PAL.dangerDeep, 0.3); this.dashedPoly(g, quad(hz.length), 18, 0);
+    } else if (hz.state === 'warn') {
+      this.drawTelegraph(g, gl, t, { kind: 'rect', origin: o, dir: d, length: hz.length, width: hz.width, progress: Math.min(1, hz.t / hz.warn) });
+    } else {
+      const a = Math.min(1, (hz.fire - hz.t) / 0.2 + 0.2), L = hz.length;
+      g.fillStyle(PAL.dangerDeep, 0.9 * a); this.polyIso(g, quad(L)); g.fillPath();
+      g.fillStyle(0xd8381a, 0.9 * a); this.polyIso(g, quad(L, 0.82)); g.fillPath();
+      g.fillStyle(PAL.lavaCore, 0.9 * a); this.polyIso(g, quad(L, 0.5)); g.fillPath();
+      g.fillStyle(0xffffff, 0.85 * a); this.polyIso(g, quad(L, 0.2)); g.fillPath();
+      gl.fillStyle(0xff7a1a, 0.3 * a); this.polyIso(gl, quad(L, 1.25)); gl.fillPath();
+      for (let i = 0; i < Math.floor(L / 34); i++) {
+        const q = ((i * 34 + this.time * 520) % L), lat = Math.sin(i * 7.3 + this.time * 9) * hw * 0.8;
+        const p = P({ x: o.x + d.x * q + n.x * lat, y: o.y + d.y * q + n.y * lat }), hgt = (22 + 18 * Math.abs(Math.sin(i * 3 + this.time * 16))) * a;
+        t.fillStyle(PAL.lavaCore, 0.85 * a); t.fillTriangle(p.x - 9, p.y, p.x + 9, p.y, p.x, p.y - hgt);
+        t.fillStyle(0xffffff, 0.8 * a); t.fillTriangle(p.x - 4, p.y, p.x + 4, p.y, p.x, p.y - hgt * 0.6);
+      }
+      g.lineStyle(3, 0xffffff, 0.9 * a); this.polyIso(g, quad(L)); g.strokePath();
+      g.lineStyle(2, PAL.danger, a); this.polyIso(g, quad(L, 0.9)); g.strokePath();
+    }
+  }
+
+  private drawShard(g: G, gl: G, t: G, hz: Extract<Hazard, { kind: 'shard' }>) {
+    const s = P(hz.pos);
+    if (hz.state === 'warn') {
+      const k = Math.min(1, hz.t / hz.warn);
+      this.drawTelegraph(g, gl, t, { kind: 'circle', center: hz.pos, radius: hz.radius, progress: k });
+      const h = Math.pow(1 - k, 2) * 460, sy = s.y - h - 30;
+      t.fillStyle(0x000000, 1); t.fillTriangle(s.x - 17, sy - 6, s.x + 17, sy - 6, s.x + 2, sy + 40);
+      t.fillStyle(PAL.bossMetal, 1); t.fillTriangle(s.x - 13, sy - 4, s.x + 13, sy - 4, s.x + 1, sy + 34);
+      t.fillStyle(PAL.bronzeHot, 1); t.fillTriangle(s.x - 13, sy - 4, s.x - 2, sy - 4, s.x + 1, sy + 34);
+      gl.fillStyle(PAL.bronzeHot, 0.25); gl.fillEllipse(s.x, sy + 12, 60, 80);
+    } else {
+      const k = Math.min(1, hz.t / 0.35), rx = hz.radius * 2 * SQ2, ry = hz.radius * SQ2;
+      g.fillStyle(0xffffff, 0.55 * (1 - k)); g.fillEllipse(s.x, s.y, rx, ry);
+      g.fillStyle(PAL.danger, 0.5 * (1 - k)); g.fillEllipse(s.x, s.y, rx, ry);
+      gl.fillStyle(PAL.bronzeHot, 0.4 * (1 - k)); gl.fillEllipse(s.x, s.y, rx * 1.3, ry * 1.3);
+      t.lineStyle(4, 0xffffff, 1 - k); t.strokeEllipse(s.x, s.y, rx * (0.7 + 0.5 * k), ry * (0.7 + 0.5 * k));
+    }
+  }
+
+  /** Fulgerele: arc electric zimțat (alb în miez, bronz la margine, strălucire în culoarea jucătorului), reajustat la ~25 Hz. */
+  private drawBolts(gl: G, t: G, dt: number) {
+    for (const b of this.bolts) {
+      b.life -= dt;
+      const k = Math.max(0, b.life / b.max), a = P(b.a), z = b.chain ? 26 : 34;
+      const e = P(b.b), ax = a.x, ay = a.y - z, bx = e.x, by = e.y - 26;
+      const L = Math.hypot(bx - ax, by - ay) || 1, nx = -(by - ay) / L, ny = (bx - ax) / L;
+      const segs = Math.max(4, Math.round(L / 28)), seed = Math.floor(this.time * 25);
+      const pts: Vec[] = [];
+      for (let i = 0; i <= segs; i++) {
+        const f = i / segs, amp = i === 0 || i === segs ? 0 : (hash2(i, seed) - 0.5) * 36 * Math.sin(f * Math.PI) + 4;
+        pts.push({ x: ax + (bx - ax) * f + nx * amp, y: ay + (by - ay) * f + ny * amp });
+      }
+      const line = (g: G, w: number, c: number, al: number) => { g.lineStyle(w, c, al); g.beginPath(); pts.forEach((p, i) => (i ? g.lineTo(p.x, p.y) : g.moveTo(p.x, p.y))); g.strokePath(); };
+      line(gl, 18, b.color, 0.3 * k); line(gl, 9, PAL.bronzeHot, 0.35 * k);
+      line(t, 6, 0x000000, 0.5 * k); line(t, 4.5, PAL.bronzeHot, 0.95 * k); line(t, 2.4, b.color === PAL.spearGlow ? 0xbff6ff : b.color, k); line(t, 1.2, 0xffffff, k);
+      for (let f = 0; f < 2; f++) { // ramificații
+        const i = 1 + Math.floor(hash2(f + 3, seed) * (segs - 1)), p = pts[Math.min(i, segs - 1)];
+        const sx = (hash2(f, seed + 1) - 0.5) * 70, sy = (hash2(f + 9, seed) - 0.5) * 40;
+        t.lineStyle(1.8, 0xffffff, 0.8 * k); t.lineBetween(p.x, p.y, p.x + sx, p.y + sy);
+        gl.lineStyle(5, b.color, 0.3 * k); gl.lineBetween(p.x, p.y, p.x + sx, p.y + sy);
+      }
+      gl.fillStyle(0xffffff, 0.5 * k); gl.fillCircle(bx, by, 14 + 8 * k);
+      if (b.chain) { t.fillStyle(0x000000, 0.8 * k); t.fillCircle(ax, ay, 7); t.fillStyle(PAL.bronzeHot, k); t.fillCircle(ax, ay, 5); t.fillStyle(0xffffff, k); t.fillCircle(ax, ay, 2.5); }
+    }
+    this.bolts = this.bolts.filter(b => b.life > 0);
+  }
+
+  /** Elemente ale expediției la sol: ținta altarului, progresul ridicării colegilor. */
+  private drawExpeditionGround(g: G, gl: G, t: G, w: World, lp: Player) {
+    const dg = w.dungeon; if (!dg) return;
+    if (dg.altar) {
+      const s = P(dg.altar.target), done = dg.altar.hit[lp.id], pu = 0.6 + 0.4 * Math.sin(this.time * 4);
+      const c = done ? 0x6dff8a : PAL.relic;
+      g.lineStyle(3, c, (done ? 0.5 : 0.9) * pu); g.strokeEllipse(s.x, s.y, 140 * SQ2, 70 * SQ2);
+      g.lineStyle(2, c, 0.5); g.strokeEllipse(s.x, s.y, 80 * SQ2, 40 * SQ2);
+      gl.fillStyle(c, 0.12 * pu); gl.fillEllipse(s.x, s.y, 140 * SQ2, 70 * SQ2);
+    }
+    for (const [pid, prog] of Object.entries(dg.revive)) {
+      const pl = w.players.find(q => q.id === pid); if (!pl) continue;
+      const s = P(pl.hero.pos), rr = 46;
+      g.lineStyle(3, 0x000000, 0.7); g.strokeEllipse(s.x, s.y, rr * 2, rr);
+      t.lineStyle(4, PAL.relic, 1); t.beginPath();
+      for (let i = 0; i <= 40 * prog; i++) { const a = -Math.PI / 2 + (i / 40) * Math.PI * 2; if (i) t.lineTo(s.x + Math.cos(a) * rr, s.y + Math.sin(a) * rr * 0.5); else t.moveTo(s.x + Math.cos(a) * rr, s.y + Math.sin(a) * rr * 0.5); }
+      t.strokePath();
+      gl.fillStyle(PAL.relic, 0.2 * prog); gl.fillEllipse(s.x, s.y, rr * 3, rr * 1.5);
+      t.fillStyle(0x000000, 1); t.fillRect(s.x - 2, s.y - 56, 4, 14); t.fillRect(s.x - 7, s.y - 51, 14, 4);
+      t.fillStyle(PAL.relic, 1); t.fillRect(s.x - 1, s.y - 55, 2, 12); t.fillRect(s.x - 6, s.y - 50, 12, 2);
+    }
+  }
+
+  /** Obstacole, poarta și zona ei: împinse în listele sortate pe adâncime. */
+  private pushProps(w: World, push: (y: number, fn: (gg: G) => void) => void, occluders: Vec[], gl: G, dt: number) {
+    const dg = w.dungeon, tm = this.time;
+    const g = this.ground;
+    w.geom.obstacles.forEach((ob, idx) => {
+      if (ob.kind === 'bell') return;
+      const s = P(ob.pos), hw = ob.r * SQ2;
+      const hgt = ob.kind === 'pillar' ? Math.max(26, Math.min(150, ob.r * 4.2)) : 120;
+      const hid = occluders.some(q => Math.abs(q.x - s.x) < hw + 12 && q.y < s.y - 4 && q.y > s.y - hgt - 20);
+      const prev = this.obsAlpha.get(idx) ?? 1, al = prev + ((hid ? 0.35 : 1) - prev) * (1 - Math.exp(-12 * dt));
+      this.obsAlpha.set(idx, al);
+      push(s.y, gg => {
+        if (ob.kind === 'pillar') drawPillar(gg, s.x, s.y, ob.r, al);
+        else if (ob.kind === 'furnace') {
+          const jz = w.hazards.find(h => h.kind === 'firejet' && Math.hypot(h.origin.x - (ob.pos.x + h.dir.x * ob.r), h.origin.y - (ob.pos.y + h.dir.y * ob.r)) < 14) as Extract<Hazard, { kind: 'firejet' }> | undefined;
+          let jv: JetView | null = null;
+          if (jz) { const sd = P(jz.dir); jv = { state: jz.state, k: jz.state === 'warn' ? jz.t / jz.warn : 1, dx: sd.x, dy: sd.y }; }
+          drawFurnace(gg, gl, s.x, s.y, ob.r, tm, jv);
+        } else if (ob.kind === 'altar') drawAltar(gg, gl, s.x, s.y, ob.r, tm, dg?.altar?.chosen[this.localId(w) ?? ''] ? 1 : 0);
+      });
+    });
+    if (dg && dg.gatePos) {
+      const gp = dg.gatePos, s = P(gp), r = dg.gateZoneRadius;
+      this.gateK += ((dg.gateOpen ? 1 : 0) - this.gateK) * (1 - Math.exp(-5 * dt));
+      const open = dg.gateOpen, pu = 0.6 + 0.4 * Math.sin(tm * 4), rx = r * 2 * SQ2, ry = r * SQ2;
+      // Zona de trecere: aurie când poarta e deschisă, bronz stins când e închisă.
+      g.fillStyle(open ? PAL.relic : PAL.bronzeDark, open ? 0.12 + 0.06 * pu : 0.08); g.fillEllipse(s.x, s.y, rx, ry);
+      g.lineStyle(3, open ? PAL.relic : PAL.bronzeDark, open ? 0.9 : 0.5); if (open) g.strokeEllipse(s.x, s.y, rx, ry); else this.dashedPoly(g, Array.from({ length: 24 }, (_, i) => ({ x: gp.x + Math.cos(i / 24 * Math.PI * 2) * r, y: gp.y + Math.sin(i / 24 * Math.PI * 2) * r })), 12, 0);
+      if (open) {
+        gl.lineStyle(10, PAL.relic, 0.18 * pu); gl.strokeEllipse(s.x, s.y, rx, ry);
+        if (dg.gateHold > 0) {
+          this.top.lineStyle(7, 0x000000, 0.7); this.top.strokeEllipse(s.x, s.y, rx, ry);
+          this.top.lineStyle(5, 0xffffff, 1); this.top.beginPath();
+          for (let i = 0; i <= 60 * dg.gateHold; i++) { const a = -Math.PI / 2 + (i / 60) * Math.PI * 2, p = P({ x: gp.x + Math.cos(a) * r, y: gp.y + Math.sin(a) * r }); if (i) this.top.lineTo(p.x, p.y); else this.top.moveTo(p.x, p.y); }
+          this.top.strokePath();
+        }
+      }
+      const v = { open, k: this.gateK, hold: dg.gateHold, inGate: dg.inGate, needed: dg.needed, radius: r };
+      push(s.y - 6, gg => drawGate(gg, gl, s.x, s.y, v, tm));
+    }
   }
 
   /** Jar pe lanț: pâlcuri de flăcări aurii cu margine cyan (aparțin jucătorului), distincte de dușmani. */
@@ -653,19 +863,21 @@ export class Renderer {
         { x: o.x + n.x * hw * k, y: o.y + n.y * hw * k }, { x: o.x + n.x * hw * k + d.x * L, y: o.y + n.y * hw * k + d.y * L },
         { x: o.x - n.x * hw * k + d.x * L, y: o.y - n.y * hw * k + d.y * L }, { x: o.x - n.x * hw * k, y: o.y - n.y * hw * k },
       ];
-      g.fillStyle(PAL.dangerDeep, 0.5); this.polyIso(g, quad(tg.length)); g.fillPath();
-      g.fillStyle(PAL.danger, 0.3 + 0.2 * pulse); this.polyIso(g, quad(tg.length)); g.fillPath();
+      const thin = tg.kind === 'line'; // linia Nituitorului: umplere slabă, contur clar (nu acoperă eroul)
+      const og = tg.kind === 'rect' ? g : t; // dreptunghiul slam-ului: conturul sub actori, corpul bossului rămâne vizibil
+      g.fillStyle(PAL.dangerDeep, thin ? 0.22 : 0.5); this.polyIso(g, quad(tg.length)); g.fillPath();
+      g.fillStyle(PAL.danger, thin ? 0.08 + 0.06 * pulse : 0.3 + 0.2 * pulse); this.polyIso(g, quad(tg.length)); g.fillPath();
       const pr = Math.max(0.02, tg.progress);
-      g.fillStyle(PAL.danger, 0.7); this.polyIso(g, quad(tg.length * pr)); g.fillPath();
-      gl.fillStyle(PAL.danger, 0.22); this.polyIso(gl, quad(tg.length * pr)); gl.fillPath();
+      g.fillStyle(PAL.danger, thin ? 0.22 : 0.7); this.polyIso(g, quad(tg.length * pr)); g.fillPath();
+      if (!thin) { gl.fillStyle(PAL.danger, 0.22); this.polyIso(gl, quad(tg.length * pr)); gl.fillPath(); }
       // Marginea de avans a umplerii.
       const a1 = P({ x: o.x + n.x * hw + d.x * tg.length * pr, y: o.y + n.y * hw + d.y * tg.length * pr });
       const a2 = P({ x: o.x - n.x * hw + d.x * tg.length * pr, y: o.y - n.y * hw + d.y * tg.length * pr });
-      t.lineStyle(4, 0xffffff, 0.9); t.lineBetween(a1.x, a1.y, a2.x, a2.y);
+      og.lineStyle(4, 0xffffff, 0.9); og.lineBetween(a1.x, a1.y, a2.x, a2.y);
       const locked = tg.kind === 'line' ? tg.locked : true;
-      t.lineStyle(locked ? 4 : 2.5, locked ? 0xffffff : PAL.dangerHot, 0.95);
-      if (locked) { this.polyIso(t, quad(tg.length)); t.strokePath(); t.lineStyle(2, PAL.danger, 1); this.polyIso(t, quad(tg.length, 0.82)); t.strokePath(); }
-      else this.dashedPoly(t, quad(tg.length), 14, Math.floor(this.time * 14));
+      og.lineStyle(locked ? 3.5 : 2.5, locked ? 0xffffff : PAL.dangerHot, 0.95);
+      if (locked) { this.polyIso(og, quad(tg.length)); og.strokePath(); if (!thin) { og.lineStyle(2, PAL.danger, 1); this.polyIso(og, quad(tg.length, 0.82)); og.strokePath(); } }
+      else this.dashedPoly(og, quad(tg.length), 14, Math.floor(this.time * 14));
       if (tg.kind === 'rect') {
         // Hașuri de pericol.
         g.lineStyle(3, 0x000000, 0.4);
@@ -871,7 +1083,7 @@ export class Renderer {
     void u; void stuck;
   }
 
-  private offscreenArrow(t: G, gl: G, ss: Vec, ac: number) {
+  private offscreenArrow(t: G, gl: G, ss: Vec, ac: number, sc = 1) {
     const cam = this.scene.cameras.main, v = cam.worldView, z = cam.zoom;
     const m = 46 / z;
     if (ss.x > v.x + m && ss.x < v.right - m && ss.y > v.y + m && ss.y < v.bottom - m) return;
@@ -879,7 +1091,7 @@ export class Renderer {
     const dx = ss.x - cx, dy = ss.y - cy;
     const sx = (v.width / 2 - m) / Math.max(1e-3, Math.abs(dx)), sy = (v.height / 2 - m) / Math.max(1e-3, Math.abs(dy));
     const k = Math.min(sx, sy, 1);
-    const px = cx + dx * k, py = cy + dy * k, a = Math.atan2(dy, dx), s = 1 / z;
+    const px = cx + dx * k, py = cy + dy * k, a = Math.atan2(dy, dx), s = sc / z;
     const pulse = 1 + 0.12 * Math.sin(this.time * 8);
     const pt = (r: number, ang: number) => ({ x: px + Math.cos(a + ang) * r * s * pulse, y: py + Math.sin(a + ang) * r * s * pulse });
     gl.fillStyle(ac, 0.35); gl.fillCircle(px, py, 30 * s);

@@ -94,9 +94,16 @@ export function drawRiveter(g: G, e: Enemy, p: Pose) {
 }
 
 // --------------------------------------------------------------------------------------------------- Manechin
+/** Rolul unei entități fixe. Pe client `ai` nu e replicat, deci se deduce din câmpurile vizibile: doar-retur = manechin, viață uriașă = țintă de altar, altfel supapă. */
+export function dummyRole(e: Enemy): 'dummy' | 'valve' | 'target' {
+  if (e.returnOnly) return 'dummy';
+  return e.maxHp > 1000 ? 'target' : 'valve';
+}
+
 export function drawDummy(g: G, e: Enemy, p: Pose) {
-  if (e.ai.valve) return drawValve(g, e, p);
-  if (e.ai.target) return drawTarget(g, e, p);
+  const role = dummyRole(e);
+  if (role === 'valve') return drawValve(g, e, p);
+  if (role === 'target') return drawTarget(g, e, p);
   begin(g, p.x, p.y, p.sx, p.sy);
   const flash = p.flash;
   g.fillStyle(0x0a0706, 1); g.fillRect(-5, -58, 10, 58);

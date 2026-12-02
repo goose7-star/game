@@ -344,7 +344,7 @@ export class WorldView implements WorldLike {
     if (!this.buf.length) return;
     const latest = this.buf[this.buf.length - 1];
     const target = latest.st - this.delay;
-    if (!Number.isFinite(this.rt) || Math.abs(this.rt - target) > 0.6) this.rt = target;
+    if (!Number.isFinite(this.rt) || Math.abs(this.rt - target) > 0.3) this.rt = target;
     else {
       this.rt += dt;
       this.rt += (target - this.rt) * Math.min(1, dt * 3);

@@ -112,6 +112,21 @@ function run(server: GameServer, clients: Session[], n: number, drive?: (i: numb
   check('Fără reconectare în 30 s → scos din partidă', !m.world.player(B.pid) && m.members.length === 1 && A.view.players.length === 1);
 }
 
+// ───────── alegeri per jucător prin `act` (setMode / chooseRune): doar pentru expeditor ─────────
+{
+  const server = new GameServer({ seed: () => 11 });
+  const A = await Session.open({ mode: 'create', name: 'A', charId: 'ma', server });
+  const B = await Session.open({ mode: 'join', code: A.code, name: 'B', charId: 'mb', server });
+  const w = server.matches.get(A.code)!.world;
+  B.act('setMode', 'auto_combat');
+  B.act('nuExista', 'x');
+  run(server, [A, B], 3);
+  check('act setMode: schimbă modul doar pentru expeditor, vizibil la ambii', w.player(B.pid)!.mode === 'auto_combat' && w.player(A.pid)!.mode === 'manual' && A.view.player(B.pid)?.mode === 'auto_combat',
+    `${w.player(A.pid)!.mode}/${w.player(B.pid)!.mode}`);
+  const dz = (A.view as unknown as { dungeon?: unknown }).dungeon;
+  check('Starea generică: w.dungeon (getter) ajunge pe client', !!dz && typeof dz === 'object', JSON.stringify(dz).slice(0, 60));
+}
+
 // ───────── (b) proba suliței prin rețea: B aruncă, se mută lateral, recheamă; ținta e lovită doar la retur ─────────
 {
   const server = new GameServer({ seed: () => 8 });

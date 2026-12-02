@@ -317,16 +317,13 @@ export class GameServer {
         return;
       }
       case 'act': {
-        const fn = String(msg.fn);
         const args = Array.isArray(msg.args) ? msg.args.filter(a => ['string', 'number', 'boolean'].includes(typeof a)).slice(0, 4) : [];
-        const f = (m.world as unknown as Record<string, unknown>)[fn];
-        if (ACT_WHITELIST.includes(fn) && typeof f === 'function') (f as (...a: unknown[]) => void).call(m.world, ...args, mem.pid);
+        const fn = String(msg.fn);
+        const act = ACTS[fn];
+        if (act && ACT_WHITELIST.includes(fn)) { try { act(m.world, mem.pid, args); } catch { /* argument invalid: ignorat */ } }
         return;
       }
-      case 'mod': {
-        if (msg.mod === 'split_hook' || msg.mod === 'ember_chain') m.world.chooseMod(msg.mod as ModId, mem.pid);
-        return;
-      }
+      case 'profile': return; // rezervat pentru etapa de progres (profil / refugiu)
       case 'restart': {
         // Oricare jucător poate cere restart după final; în timpul luptei doar dacă e singur în partidă.
         if (m.world.over || m.members.length === 1) this.restartMatch(m);
@@ -440,6 +437,14 @@ export class GameServer {
     }
   }
 }
+
+/** Alegeri per jucător cerute de client (`act`); serverul pune mereu pid-ul expeditorului, nu al altcuiva. */
+type W = Record<string, (...a: unknown[]) => unknown>;
+const ACTS: Record<string, (w: World, pid: string, args: (string | number | boolean)[]) => void> = {
+  chooseMod: (w, pid, [mod]) => { if (mod === 'split_hook' || mod === 'ember_chain') w.chooseMod(mod as ModId, pid); },
+  chooseRune: (w, pid, [rune]) => { if (typeof rune === 'string') (w as unknown as W).chooseRune?.(pid, rune); },
+  setMode: (w, pid, [mode]) => { if (typeof mode === 'string') (w as unknown as W).setMode?.(pid, mode); },
+};
 
 function nowS() {
   return (typeof performance !== 'undefined' ? performance.now() : Date.now()) / 1000;

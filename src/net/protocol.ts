@@ -6,7 +6,9 @@
 //                                                                                   (orice câmp `<x>Pressed` din InputState, generic; robuste la pierderi/duplicate);
 //                                                                                   f = alte câmpuri booleene ale InputState (ex. manual)
 //   mod     { t:'mod', mod }                                                        alegerea modificării suliței
-//   act     { t:'act', fn, args }                                                   alegeri per jucător (chooseMod / chooseRune / setMode — doar din listă)
+//   act     { t:'act', fn, args }                                                   alegeri per jucător: chooseMod [mod] / chooseRune [rune] / setMode [mode]
+//                                                                                   (doar din listă; serverul adaugă pid-ul expeditorului)
+//   profile { t:'profile', … }                                                      REZERVAT: profil / refugiu / recompense (etapa următoare)
 //   restart { t:'restart' }                                                         partidă nouă cu aceiași jucători (după victorie/înfrângere sau solo)
 //   ping    { t:'ping', ts }
 //   debug   { t:'debug', op, arg? }                                                 doar dacă serverul are allowDebug
@@ -53,6 +55,7 @@ export type C2S =
   | { t: 'i'; q: number; m: [number, number]; a: [number, number]; c: Record<string, number>; f?: Record<string, boolean> }
   | { t: 'mod'; mod: ModId }
   | { t: 'act'; fn: string; args: (string | number | boolean)[] }
+  | { t: 'profile'; op: string; [k: string]: unknown }
   | { t: 'restart' }
   | { t: 'ping'; ts: number }
   | { t: 'debug'; op: string; arg?: unknown }

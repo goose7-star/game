@@ -1,7 +1,7 @@
 // Interfață DOM peste canvas (în română): ecran de start, HUD, alegerea modificării, ecrane de final. (Iris)
 // #ui are pointer-events: none; doar butoanele/cărțile/ecranele modale captează mouse-ul, deci jocul rămâne jucabil.
 import { CFG } from '../sim/config';
-import type { GameEvent, ModId, Phase } from '../sim/types';
+import type { ControlMode, GameEvent, ModId, Phase, RuneId } from '../sim/types';
 import type { World } from '../sim/world';
 
 export interface HudCallbacks {
@@ -9,7 +9,27 @@ export interface HudCallbacks {
   onRestart: () => void;
   onChooseMod: (m: ModId) => void;
   onToggleMute: () => boolean | void;
+  /** Alegerea runei la Altar (Atlas o leagă de rețea / simulare). */
+  onChooseRune?: (r: RuneId) => void;
+  /** Schimbarea modului de control (manual / auto-luptă / auto-dungeon). */
+  onSetMode?: (m: ControlMode) => void;
 }
+
+const RUNES: Record<RuneId, { name: string; effect: string; icon: string; cls: string }> = {
+  chain_bolt: {
+    name: 'Fulger în lanț', cls: 'hook',
+    effect: 'Fulgerul (Q) sare de la ținta lovită la un alt inamic apropiat și îl rănește și pe acesta.',
+    icon: '<svg viewBox="0 0 64 36"><path d="M8 8 L24 18 L16 20 L34 30 M34 30 L40 16 L50 22 L58 8" stroke="#eafcff" stroke-width="3.5" fill="none" stroke-linejoin="round"/><path d="M8 8 L24 18 L16 20 L34 30 M34 30 L40 16 L50 22 L58 8" stroke="#4fe3ff" stroke-width="1.5" fill="none"/></svg>',
+  },
+  explosive_seal: {
+    name: 'Jar exploziv', cls: 'ember',
+    effect: 'Sigiliul de jar (E) explodează când se stinge și aruncă inamicii din jur.',
+    icon: '<svg viewBox="0 0 64 36"><ellipse cx="32" cy="22" rx="24" ry="10" stroke="#ffd24a" stroke-width="3" fill="none"/><path d="M32 4 L36 16 L48 12 L40 22 L50 30 L36 27 L32 36 L28 27 L14 30 L24 22 L16 12 L28 16 Z" fill="#ff7a1a" opacity=".85"/></svg>',
+  },
+};
+const MODE_LABEL: Record<ControlMode, string> = { manual: 'Manual', auto_combat: 'Auto-luptă', auto_dungeon: 'Auto-dungeon' };
+const ICON_BOLT = '<svg viewBox="0 0 24 24"><path d="M13 2 L5 14 h6 l-2 8 L19 9 h-6 z" fill="#eafcff" stroke="#4fe3ff" stroke-width="1.2" stroke-linejoin="round"/></svg>';
+const ICON_SEAL = '<svg viewBox="0 0 24 24"><ellipse cx="12" cy="13" rx="10" ry="6" fill="none" stroke="#ffd24a" stroke-width="1.6"/><path d="M12 3 c3 3 5 5 2 9 c-1 -2 -2 -2 -2 -4 c-3 3 -3 5 -1 7 c-4 -1 -5 -5 -2 -8 z" fill="#ff7a1a"/></svg>';
 
 const MODS: Record<'split_hook' | 'ember_chain', { name: string; cls: string; effect: string; utility: string; icon: string }> = {
   split_hook: {
@@ -50,6 +70,7 @@ export class Hud {
   private prevMod: ModId = 'none';
   private curMod: ModId = 'none';
   private cache: Record<string, string> = {};
+  private runeOffers: RuneId[] = [];
 
   constructor(private cb: HudCallbacks) {
     this.root = document.getElementById('ui')!;
@@ -62,17 +83,31 @@ export class Hud {
         <div class="bar dash" id="dash-bar"><i id="dash-fill"></i></div>
         <div class="row"><span class="small">Suliță</span><span class="chip spear" id="spear-chip"></span></div>
         <div class="row"><span class="small">Modificare</span><span class="chip mod" id="mod-chip"></span></div>
+        <div class="skills" id="skills">
+          <div class="skill" id="sk-q" title="Fulger"><span class="k">Q</span>${ICON_BOLT}<i class="cd" id="sk-q-cd"></i><span class="n" id="sk-q-n"></span><span class="rb" id="sk-q-rb"></span></div>
+          <div class="skill" id="sk-e" title="Sigiliu de jar"><span class="k">E</span>${ICON_SEAL}<i class="cd" id="sk-e-cd"></i><span class="n" id="sk-e-n"></span><span class="rb" id="sk-e-rb"></span></div>
+          <div class="runes" id="runes"></div>
+        </div>
       </div>
-      <div id="hud-mate" class="panel-box" style="position:absolute;left:16px;top:176px;width:250px;padding:8px 12px;display:none"></div>
+      <div id="hud-tr" class="panel-box">
+        <div class="lbl"><span>Control</span><span id="mode-st"></span></div>
+        <div class="modes"><button class="mbtn" data-m="manual">Manual</button><button class="mbtn" data-m="auto_combat">Auto-luptă</button><button class="mbtn" data-m="auto_dungeon">Auto-dungeon</button></div>
+      </div>
+      <div id="hud-down" class="panel-box"></div>
+      <div id="hud-mate" class="panel-box" style="position:absolute;left:16px;top:262px;width:250px;padding:8px 12px;display:none"></div>
       <div id="hud-top">
-        <div id="boss"><div class="nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
+        <div id="room-name"></div>
+        <div id="boss"><div class="nm" id="boss-nm">Turnătorul</div><div class="bar"><i id="boss-fill"></i></div></div>
         <div id="objective" class="panel-box"></div>
-        <div id="hud-msg"></div>
+        <div id="gate-msg"></div>
       </div>
+      <div id="hud-msg"></div>
       <div id="hud-help" class="panel-box">
         <div><kbd>W A S D</kbd>mișcare</div>
         <div><kbd>Clic stânga</kbd>lovitură scurtă (combo de 3)</div>
         <div class="sp"><kbd>Clic dreapta</kbd>aruncă sulița / o recheamă</div>
+        <div class="bolt"><kbd>Q</kbd>Fulger (spre cursor)</div>
+        <div class="seal"><kbd>E</kbd>Sigiliu de jar (zonă de foc)</div>
         <div><kbd>Space</kbd>eschivă (te face invulnerabil o clipă)</div>
         <div class="small" style="margin-top:4px">Sulița lovește tare la <b>retur</b>: așază-te ca drumul ei înapoi să treacă prin inamici.</div>
       </div>
@@ -82,9 +117,15 @@ export class Hud {
       </div>
       <div id="screen"></div>`;
     this.screen = this.root.querySelector('#screen')!;
-    for (const id of ['hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
+    for (const id of ['hud-tr', 'hud-down', 'room-name', 'gate-msg', 'boss-nm', 'mode-st', 'sk-q', 'sk-e', 'sk-q-cd', 'sk-e-cd', 'sk-q-n', 'sk-e-n', 'sk-q-rb', 'sk-e-rb', 'runes', 'hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br', 'hp-n', 'hp-fill', 'hp-ghost', 'dash-n', 'dash-bar', 'dash-fill', 'spear-chip', 'mod-chip', 'boss', 'boss-fill', 'objective', 'hud-msg', 'b-mute', 'b-help']) this.el[id] = this.root.querySelector('#' + id)!;
     this.el['b-mute'].addEventListener('click', () => { const m = this.cb.onToggleMute(); this.setMuted(typeof m === 'boolean' ? m : !this.muted); });
     this.el['b-help'].addEventListener('click', () => this.toggleHelp());
+    this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.addEventListener('click', () => this.cb.onSetMode?.(b.dataset.m as ControlMode)));
+    window.addEventListener('keydown', ev => {
+      if (this.lastKey !== 'rune') return;
+      const n = ev.code === 'Digit1' ? 0 : ev.code === 'Digit2' ? 1 : -1;
+      if (n >= 0 && this.runeOffers[n]) this.cb.onChooseRune?.(this.runeOffers[n]);
+    });
     this.setMuted(false);
   }
 
@@ -102,6 +143,7 @@ export class Hud {
       <div class="ctl">
         <div><kbd>W A S D</kbd>mișcare</div><div><kbd>Space</kbd>eschivă</div>
         <div><kbd>Clic stânga</kbd>lovitură scurtă</div><div><kbd>Clic dreapta</kbd>aruncă / recheamă sulița</div>
+        <div><kbd>Q</kbd>Fulger</div><div><kbd>E</kbd>Sigiliu de jar</div>
         <div><kbd>M</kbd>sunet pornit / oprit</div><div><kbd>H</kbd>arată / ascunde comenzile</div>
       </div>
       <button class="big" id="b-start">Intră în turnătorie</button>
@@ -112,14 +154,14 @@ export class Hud {
     this.lastKey = '';
   }
 
-  private hideHud() { for (const k of ['hud-mate', 'hud-tl', 'hud-top', 'hud-help', 'hud-br']) this.el[k].style.display = 'none'; }
+  private hideHud() { for (const k of ['hud-mate', 'hud-tl', 'hud-tr', 'hud-down', 'hud-top', 'hud-help', 'hud-br']) this.el[k].style.display = 'none'; }
 
   showPlaying() {
     this.screen.style.display = 'none'; this.screen.innerHTML = '';
     this.lastKey = ''; this.lastHp = -1; this.cache = {};
     if (this.curMod !== 'none') this.prevMod = this.curMod;
     this.curMod = 'none';
-    this.el['hud-tl'].style.display = 'block'; this.el['hud-top'].style.display = 'block';
+    this.el['hud-tl'].style.display = 'block'; this.el['hud-top'].style.display = 'block'; this.el['hud-tr'].style.display = 'block';
     this.el['hud-br'].style.display = 'flex'; this.el['hud-help'].style.display = this.helpOpen ? 'block' : 'none';
     this.el['hud-msg'].style.opacity = '0';
     document.getElementById('hurt')!.className = '';
@@ -142,6 +184,11 @@ export class Hud {
     const foes = alive.filter(e => e.kind !== 'dummy').length;
     const dummies = alive.filter(e => e.kind === 'dummy').length;
     const ph: Phase = w.phase;
+    if (ph === 'expedition') {
+      const d = w.dungeon, pr = d.progress;
+      const prog = pr.max > 0 && pr.max < 100 ? ` <b>(${Math.min(pr.cur, pr.max)}/${pr.max})</b>` : '';
+      return d.gateOpen ? 'Poarta e deschisă — treci la următoarea cameră' : `${d.objective}${prog}`;
+    }
     switch (ph) {
       case 'tutorial': return dummies > 0 ? `Sparge manechinele — doar <b>la retur</b> (au mai rămas ${dummies})` : 'Bine! Pregătește-te de luptă';
       case 'wave1': return `Valul 1 — învinge <b>Zgurile</b> (${foes})`;
@@ -153,6 +200,7 @@ export class Hud {
         const b = alive.find(e => e.kind === 'boss');
         if (b && b.state === 'slamRecover') return '<b>Ciocan înfipt!</b> Contraatacă acum';
         if (b && (b.state === 'stunned' || b.vulnerable)) return '<b>Turnătorul e amețit!</b> Lovește-l';
+        if (w.dungeon?.boss?.phase2) return 'Clopotul s-a crăpat — ferește-te de <b>cioburi</b> și de al doilea bat';
         return 'Învinge <b>Turnătorul</b> — fugi de ciocan, folosește sulița și atacă-l când rămâne înfipt';
       }
       case 'victory': return 'Victorie';
@@ -168,6 +216,7 @@ export class Hud {
     const isMine = (pid?: string) => pid === undefined || pid === lp.id;
     for (const e of events) {
       if (e.type === 'message') { this.el['hud-msg'].textContent = e.text; this.msgUntil = now + e.duration * 1000; }
+      else if (e.type === 'modeChanged' && isMine(e.pid) && e.takeover) { this.el['hud-msg'].textContent = 'Ai preluat controlul'; this.msgUntil = now + 3000; }
       else if (e.type === 'modChosen' && isMine(e.pid)) { this.curMod = e.mod; try { localStorage.setItem('cdf_lastMod', e.mod); } catch { /* ignorat */ } }
       else if (e.type === 'heroHurt' && isMine(e.pid)) { const h = document.getElementById('hurt')!; h.className = 'on'; requestAnimationFrame(() => requestAnimationFrame(() => { h.className = lp.hero.hp / lp.hero.maxHp < 0.3 ? 'low' : ''; })); }
     }
@@ -195,7 +244,40 @@ export class Hud {
 
     const boss = w.enemies.find(e => e.kind === 'boss' && e.alive);
     this.el['boss'].style.display = boss ? 'block' : 'none';
-    if (boss) (this.el['boss-fill'] as HTMLElement).style.width = Math.max(0, boss.hp / boss.maxHp) * 100 + '%';
+    const dgb = w.dungeon?.boss;
+    if (boss) (this.el['boss-fill'] as HTMLElement).style.width = Math.max(0, (dgb ? dgb.hpFrac : boss.hp / boss.maxHp)) * 100 + '%';
+    this.el['boss'].className = dgb?.phase2 ? 'p2' : '';
+    this.set('boss-nm', dgb?.phase2 ? 'Turnătorul — clopotul crăpat' : 'Turnătorul');
+
+    // Skill-uri Q / E cu reîncărcare + runele active.
+    const slot = (k: 'q' | 'e', cd: number | undefined, max: number | undefined, rune: RuneId) => {
+      const busy = (cd ?? 0) > 0 && max !== undefined && max > 0;
+      (this.el[`sk-${k}-cd`] as HTMLElement).style.height = busy ? Math.min(100, (cd! / max!) * 100) + '%' : '0%';
+      this.set(`sk-${k}-n`, busy ? cd!.toFixed(1) : '');
+      this.el[`sk-${k}`].className = 'skill' + (busy ? '' : ' ready') + (lp.runes.includes(rune) ? ' runed' : '');
+      this.set(`sk-${k}-rb`, lp.runes.includes(rune) ? '★' : '');
+    };
+    slot('q', h.boltCd, h.boltCdMax, 'chain_bolt');
+    slot('e', h.sealCd, h.sealCdMax, 'explosive_seal');
+    this.set('runes', lp.runes.length ? lp.runes.map(r => `<span class="rchip ${RUNES[r].cls}" title="${RUNES[r].effect}">${RUNES[r].name}</span>`).join('') : '<span class="small">fără rune</span>');
+
+    // Cameră, poartă, mod.
+    const dg = w.dungeon;
+    this.set('room-name', dg && !w.over ? `Camera ${dg.roomIndex + 1} din ${dg.roomCount} — ${dg.roomName}` : '');
+    let gm = '';
+    if (dg && dg.gateOpen && !w.over) {
+      const mine = !dg.waiting.includes(lp.id);
+      if (dg.inGate < dg.needed) gm = mine && dg.needed > 1 ? `Așteaptă colegul (${dg.inGate}/${dg.needed})` : `Mergi la poartă (${dg.inGate}/${dg.needed})`;
+      else gm = 'Trecem…';
+    }
+    this.set('gate-msg', gm);
+    this.el['gate-msg'].style.display = gm ? 'block' : 'none';
+    this.el['hud-tr'].querySelectorAll<HTMLElement>('.mbtn').forEach(b => b.classList.toggle('on', b.dataset.m === lp.mode));
+    this.set('mode-st', lp.mode === 'manual' ? '' : (lp.botStatus ? lp.botStatus : MODE_LABEL[lp.mode]));
+    const rv = dg ? dg.revive[lp.id] : undefined;
+    const down = !h.alive && !w.over;
+    this.el['hud-down'].style.display = down ? 'block' : 'none';
+    this.set('hud-down', down ? `Ai căzut — colegul te poate ridica${rv !== undefined ? ` <b>${Math.round(rv * 100)}%</b>` : ''}<div class="bar"><i style="width:${(rv ?? 0) * 100}%;background:#ffd27a"></i></div>` : '');
     this.set('objective', this.objective(w));
 
     // Panou „Coleg”: ascuns în solo.
@@ -206,15 +288,18 @@ export class Hud {
       const pct = Math.max(0, q.hero.hp / q.hero.maxHp) * 100;
       const col = ['#4fe3ff', '#6dff8a', '#c79bff', '#ffa8e8'][q.slot % 4];
       const st = !q.connected ? '<span style="color:#ff8a9a">deconectat</span>' : !q.hero.alive ? '<span style="color:#ff8a9a">căzut</span>' : '<span style="color:#9fe8a8">conectat</span>';
-      return `<div class="lbl"><span style="color:${col}">${q.name.replace(/</g, '&lt;')}</span><span>${st}</span></div><div class="bar" style="margin-bottom:4px"><i style="width:${pct}%;background:${col}"></i></div>`;
+      const md = q.mode !== 'manual' ? `<div class="small" style="color:${col}">${MODE_LABEL[q.mode]}${q.botStatus ? ' — ' + q.botStatus : ''}</div>` : '';
+      return `<div class="lbl"><span style="color:${col}">${q.name.replace(/</g, '&lt;')}</span><span>${st}</span></div>${md}<div class="bar" style="margin-bottom:4px"><i style="width:${pct}%;background:${col}"></i></div>`;
     }).join(''), 'hud-mate');
 
-    const key = lp.choosingMod ? 'choose' : w.over ? w.phase : 'play';
+    this.runeOffers = (dg?.altar?.offers[lp.id] ?? []) as RuneId[];
+    const key = lp.choosingMod ? 'choose' : lp.choosingRune && this.runeOffers.length ? 'rune' : w.over ? w.phase : 'play';
     if (key === this.lastKey) return;
     this.lastKey = key;
     if (key === 'choose') this.showChoose();
+    else if (key === 'rune') this.showRune();
     else if (key === 'victory' || key === 'defeat') this.showEnd(w);
-    else this.screen.style.display = 'none';
+    else { this.screen.style.display = 'none'; this.screen.classList.remove('light'); }
   }
 
   private showChoose() {
@@ -231,15 +316,29 @@ export class Hud {
     this.screen.querySelector('#m2')!.addEventListener('click', () => { this.cb.onChooseMod('ember_chain'); });
   }
 
+  private showRune() {
+    const card = (id: RuneId, n: number) => {
+      const m = RUNES[id];
+      return `<button class="card ${m.cls}" id="r${n}"><span class="key">${n}</span>${m.icon}<h3>${m.name}</h3><div class="ef">${m.effect}</div></button>`;
+    };
+    this.screen.style.display = 'flex';
+    this.screen.classList.add('light');
+    this.screen.innerHTML = `<div class="scr"><h2 style="color:#ffd27a">Altarul Runelor</h2>
+      <div class="sub" style="margin:4px 0 0">Alege o rună (clic sau tasta 1 / 2). Apoi lovește ținta cu Q sau E.</div>
+      <div class="cards">${this.runeOffers.map((r, i) => card(r, i + 1)).join('')}</div></div>`;
+    this.runeOffers.forEach((r, i) => this.screen.querySelector('#r' + (i + 1))!.addEventListener('click', () => this.cb.onChooseRune?.(r)));
+  }
+
   private showEnd(w: World) {
     const win = w.phase === 'victory', s = w.stats;
+    this.screen.classList.remove('light');
     const used = (this.localMod(w) !== 'none' ? this.localMod(w) : this.curMod);
     const other = used === 'split_hook' ? 'ember_chain' : used === 'ember_chain' ? 'split_hook' : null;
     const tip = other
       ? `Încearcă și <b>${MODS[other].name}</b> data viitoare — schimbă complet felul în care folosești rechemarea.`
-      : 'Data viitoare ia obiectul din lumina aurie și alege o modificare a rechemării.';
+      : '';
     this.screen.style.display = 'flex';
-    this.screen.innerHTML = `<div class="scr">
+    this.screen.innerHTML = `<div class="scr end">
       <h2 class="${win ? 'win' : 'lose'}">${win ? 'Victorie' : 'Înfrângere'}</h2>
       <div class="sub" style="margin:0">${win ? 'Turnătorul a căzut, iar clopotul tace' : 'Clopotul bate pentru tine'}</div>
       <div class="stats">
@@ -248,7 +347,7 @@ export class Hud {
         <div><div class="v">${s.returnHits}</div><div class="k">Lovituri la retur</div></div>
         <div><div class="v">${used === 'none' ? '—' : MODS[used].name}</div><div class="k">Modificare</div></div>
       </div>
-      <div class="tip">${tip}</div>
+      ${tip ? `<div class="tip">${tip}</div>` : ''}
       <button class="big" id="b-r">Joacă din nou (R)</button></div>`;
     this.screen.querySelector('#b-r')!.addEventListener('click', () => this.cb.onRestart());
     if (used !== 'none') { this.prevMod = used; try { localStorage.setItem('cdf_lastMod', used); } catch { /* ignorat */ } }

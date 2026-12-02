@@ -1,0 +1,258 @@
+// Teste Riven: modurile AUTO-LUPTĂ și AUTO-DUNGEON. Botul produce doar InputState; nimic nu e scurtat (fără god-mode, fără damageEnemy).
+import { World } from '../../src/sim/world';
+import { botInput } from '../../src/sim/bot';
+import type { GameEvent, Hazard, InputState, PlayerLoadout } from '../../src/sim/types';
+import { NO_GEAR } from '../../src/sim/types';
+import { dist, len } from '../../src/sim/math';
+
+export default async function (t: any) {
+  const { check, input, DT } = t;
+
+  /** Rulează o expediție completă cu toți jucătorii în auto_dungeon. */
+  const expedition = (seed: number, ids: string[], maxT = 900) => {
+    const w = new World(seed, { players: ids.map(id => ({ id, name: id })) });
+    for (const p of w.players) w.setMode(p.id, 'auto_dungeon');
+    const rooms: string[] = [];
+    const statuses = new Set<string>();
+    let hurt = 0, steps = 0;
+    while (!w.over && w.time < maxT && steps < maxT * 90) {
+      w.step(DT, {});
+      steps++;
+      for (const p of w.players) statuses.add(p.botStatus);
+      for (const e of w.drainEvents() as GameEvent[]) {
+        if (e.type === 'roomEnter') rooms.push(e.roomId);
+        if (e.type === 'heroHurt') hurt += e.amount;
+      }
+    }
+    return { w, rooms, statuses, hurt, steps };
+  };
+
+  // ───────── (1) auto_dungeon solo: expediția completă, 5 seed-uri ─────────
+  {
+    const res: string[] = [];
+    let wins = 0, all = new Set<string>();
+    for (const seed of [1, 2, 3, 4, 5]) {
+      const r = expedition(seed, ['p1']);
+      if (r.w.phase === 'victory' && r.rooms.join('>') === 'chains>furnaces>altar>bell') wins++;
+      res.push(`${seed}:${r.w.phase === 'victory' ? 'V' : r.w.phase}@${r.w.time.toFixed(0)}s/dmg${r.hurt}`);
+      r.statuses.forEach(s => all.add(s));
+    }
+    check('Auto-dungeon solo: victorie pe 5/5 seed-uri, < 15 min simulate', wins === 5, res.join(' '));
+    check('Auto-dungeon solo: statusuri în română afișate pe parcurs',
+      ['Caută ținte', 'Atacă: Zgură', 'Atacă: Supapă', 'Ridică relicva', 'Spre altar', 'Spre poartă', 'Luptă cu Turnătorul'].every(s => all.has(s)),
+      [...all].join(' | '));
+  }
+
+  // ───────── (2) auto_dungeon duo: ambii boți ─────────
+  {
+    const res: string[] = [];
+    let wins = 0;
+    for (const seed of [11, 12, 13]) {
+      const r = expedition(seed, ['A', 'B']);
+      if (r.w.phase === 'victory' && r.rooms.join('>') === 'chains>furnaces>altar>bell') wins++;
+      res.push(`${seed}:${r.w.phase === 'victory' ? 'V' : r.w.phase}@${r.w.time.toFixed(0)}s`);
+    }
+    check('Auto-dungeon duo (ambii boți): expediția terminată cu victorie', wins === 3, res.join(' '));
+  }
+
+  // Preferințe/încărcături diferite: aceleași sisteme (rune permanente → altarul oferă doar ce lipsește / binecuvântare).
+  {
+    const lo = (runes: PlayerLoadout['permanentRunes']): PlayerLoadout => ({ permanentRunes: runes, gear: { ...NO_GEAR, sealDurationMul: 1.5 }, level: 5 });
+    const w = new World(31, { players: [{ id: 'A', name: 'A', loadout: lo(['chain_bolt']) }, { id: 'B', name: 'B', loadout: lo(['chain_bolt', 'explosive_seal']) }] });
+    w.setMode('A', 'auto_dungeon'); w.setMode('B', 'auto_dungeon');
+    Object.assign(w.player('A')!.botPrefs, { target: 'weakest', spell: 'seal', rune: 'chain_bolt', mod: 'ember_chain' });
+    Object.assign(w.player('B')!.botPrefs, { target: 'ranged', spell: 'bolt' });
+    let seals = 0;
+    for (let i = 0; i < 60 * 900 && !w.over; i++) { w.step(DT, {}); for (const e of w.drainEvents()) if (e.type === 'sealPlace' && e.pid === 'A') seals++; }
+    const A = w.player('A')!, B = w.player('B')!;
+    check('Auto-dungeon cu preferințe: rună preferată deja permanentă → alege oferta; mod din preferințe; victorie',
+      w.phase === 'victory' && A.runes.includes('explosive_seal') && A.mod === 'ember_chain' && B.mod === 'split_hook' && B.altarBonus > 1 && seals > 0,
+      `faza=${w.phase} runeA=${A.runes} modA=${A.mod} bonusB=${B.altarBonus} sigilii=${seals}`);
+  }
+
+  // ───────── (3) mixt: A manual (stă pe loc), B auto_dungeon — B nu trece poarta singur ─────────
+  {
+    const w = new World(41, { players: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }] });
+    w.debugSkipTo('reward');
+    w.setMode('B', 'auto_dungeon');
+    const A = w.player('A')!, B = w.player('B')!;
+    const idleA = () => input({ aim: { x: 0, y: 0 }, manual: true });
+    let waitT = 0, sawWait = false;
+    for (let i = 0; i < 60 * 60 && w.dungeon.roomId === 'furnaces'; i++) {
+      if (A.choosingMod) w.chooseMod('split_hook', 'A'); // alegerea omului din UI
+      w.step(DT, { A: idleA() });
+      if (B.botStatus === 'Așteaptă colegul') { sawWait = true; waitT += DT; }
+      if (waitT > 4) break;
+    }
+    const gp = w.dungeon.gatePos!;
+    check('Mixt: B (auto) ajunge în zona porții și așteaptă, statusul „Așteaptă colegul”',
+      sawWait && w.dungeon.roomId === 'furnaces' && w.dungeon.gateOpen && dist(B.hero.pos, gp) <= w.dungeon.gateZoneRadius,
+      `cameră=${w.dungeon.roomId} status=${B.botStatus} așteptat=${waitT.toFixed(1)}s`);
+    // A intră în zonă (input manual) → trec amândoi.
+    for (let i = 0; i < 60 * 10 && w.dungeon.roomId === 'furnaces'; i++) {
+      const d = { x: gp.x - A.hero.pos.x, y: gp.y - A.hero.pos.y }, l = Math.hypot(d.x, d.y);
+      w.step(DT, { A: input({ move: l > 10 ? { x: d.x / l, y: d.y / l } : { x: 0, y: 0 }, aim: gp, manual: true }) });
+    }
+    check('Mixt: când A intră în zona porții, echipa trece în camera următoare', w.dungeon.roomId === 'altar', w.dungeon.roomId);
+  }
+
+  // ───────── Duo: botul ridică colegul căzut ─────────
+  {
+    const w = new World(42, { players: [{ id: 'A', name: 'A' }, { id: 'B', name: 'B' }] });
+    w.debugSkipTo('arena');
+    w.setMode('B', 'auto_dungeon');
+    const A = w.player('A')!, B = w.player('B')!;
+    A.hero.pos = { x: -300, y: 200 }; A.hero.alive = false; A.hero.hp = 0;
+    let status = '', revived = false;
+    for (let i = 0; i < 60 * 8 && !revived; i++) {
+      w.step(DT, { A: input({ aim: { x: 0, y: 0 } }) });
+      if (B.botStatus) status = status || B.botStatus;
+      for (const e of w.drainEvents()) if (e.type === 'revive' && e.pid === 'A' && e.by === 'B') revived = true;
+    }
+    check('Duo: botul merge la colegul căzut („Ridică colegul”) și îl ridică', revived && status === 'Ridică colegul' && A.hero.alive, `status=${status}`);
+  }
+
+  // ───────── (4) auto_combat: deplasarea e exact a omului; atacă singur; eschiva manuală în același cadru ─────────
+  {
+    const w = new World(51);
+    w.debugSkipTo('arena');
+    w.enemies = [];
+    const p = w.players[0];
+    w.setMode(p.id, 'auto_combat');
+    p.hero.pos = { x: 300, y: -250 };
+    const g = w.spawnEnemy('grunt', { x: 140, y: -250 });
+    g.ai.cd = 99;
+    const human = input({ move: { x: -1, y: 0 }, aim: { x: 300, y: 300 }, manual: true });
+    let same = true;
+    for (let i = 0; i < 30; i++) {
+      const out = botInput(w, p, human, DT);
+      if (out.move.x !== human.move.x || out.move.y !== human.move.y) same = false;
+    }
+    const y0 = p.hero.pos.y, x0 = p.hero.pos.x;
+    w.step(DT, human); w.step(DT, human); w.step(DT, human);
+    check('Auto-luptă: input-ul botului păstrează exact deplasarea omului', same && Math.abs(p.hero.pos.y - y0) < 0.5 && p.hero.pos.x < x0,
+      `dy=${(p.hero.pos.y - y0).toFixed(2)} dx=${(p.hero.pos.x - x0).toFixed(1)}`);
+    const srcs = new Set<string>();
+    for (let i = 0; i < 60 * 3 && g.alive; i++) {
+      w.step(DT, input({ move: { x: 0, y: 0 }, aim: { x: 300, y: 300 }, manual: true }));
+      for (const e of w.drainEvents()) if (e.type === 'hit' && e.enemyId === g.id && e.pid === p.id) srcs.add(e.source);
+    }
+    check('Auto-luptă: atacă singur inamicul din rază (lovitură / suliță / magie)', !g.alive || g.hp < g.maxHp, `surse=${[...srcs].join(',')} hp=${g.hp}`);
+    run0(w, 1.0);
+    w.drainEvents();
+    p.hero.dashCd = 0;
+    w.step(DT, input({ move: { x: 0, y: 1 }, aim: { x: 0, y: 0 }, dashPressed: true, manual: true }));
+    const dash = w.drainEvents().find(e => e.type === 'dash') as any;
+    check('Auto-luptă: eschiva manuală se execută în același cadru, în direcția omului', !!dash && dash.dir.y > 0.99 && p.mode === 'auto_combat');
+  }
+
+  // Auto-luptă: stilul suliței — aruncă dincolo de manechin și îl prinde la retur (traseul real spear → erou).
+  {
+    const w = new World(52);
+    w.debugSkipTo('arena');
+    w.enemies = [];
+    const p = w.players[0];
+    w.setMode(p.id, 'auto_combat');
+    p.hero.pos = { x: 300, y: -250 };
+    const d = w.spawnEnemy('dummy', { x: 60, y: -250 });
+    d.returnOnly = true; d.hp = d.maxHp = 26;
+    const srcs: string[] = [];
+    let throwAim: any = null;
+    for (let i = 0; i < 60 * 4 && d.alive; i++) {
+      w.step(DT, input({ aim: { x: 0, y: 0 }, manual: true }));
+      for (const e of w.drainEvents()) {
+        if (e.type === 'hit' && e.enemyId === d.id) srcs.push(e.source);
+        if (e.type === 'spearRecall' && !throwAim) throwAim = e.pos;
+      }
+    }
+    check('Auto-luptă: sulița aruncată dincolo de țintă, rechemată de dincolo de ea (doar returul o rănește)',
+      !d.alive && srcs.length >= 2 && srcs.every(s => s === 'return') && !!throwAim && throwAim.x < d.pos.x - 15,
+      `surse=${srcs.join(',')} rechemată de la x=${throwAim?.x?.toFixed(0)} (ținta la x=60)`);
+  }
+
+  // Auto-luptă: după o aruncare manuală, botul nu recheamă sulița ~1 s (chiar dacă un inamic e pe traseul returului).
+  {
+    const w = new World(53);
+    w.debugSkipTo('arena');
+    w.enemies = [];
+    const p = w.players[0];
+    w.setMode(p.id, 'auto_combat');
+    p.hero.pos = { x: 300, y: -250 };
+    w.step(DT, input({ aim: { x: -100, y: -250 }, spearPressed: true, manual: true }));
+    const e = w.spawnEnemy('dummy', { x: 150, y: -250 }); e.returnOnly = true;
+    let recallT = -1;
+    for (let i = 0; i < 60 * 2.5 && recallT < 0; i++) {
+      w.step(DT, input({ aim: { x: -100, y: -250 }, manual: true }));
+      for (const ev of w.drainEvents()) if (ev.type === 'spearRecall') recallT = w.time;
+    }
+    const thrownAt = 0;
+    check('Auto-luptă: botul nu anulează aruncarea manuală (rechemare abia după ~1 s)', recallT >= 0.95 + thrownAt && recallT < 2.2, `rechemare la t=${recallT.toFixed(2)}s`);
+  }
+
+  // ───────── (5) preluarea controlului în timpul bossului ─────────
+  {
+    const w = new World(61);
+    w.setMode('p1', 'auto_dungeon');
+    w.debugSkipTo('boss');
+    const p = w.players[0];
+    for (let i = 0; i < 60 * 2; i++) w.step(DT, {});
+    const st = p.botStatus;
+    w.drainEvents();
+    // Notă: în timpul unui hitstop World.step iese înainte de verificarea preluării; input-ul rămâne și se aplică
+    // în primul pas fără hitstop (≤ ~0.07 s). Cerem preluarea în primul pas simulat efectiv.
+    const hs = w.hitstop > 0;
+    const t0 = w.time;
+    w.step(DT, input({ move: { x: 0, y: 1 }, aim: { x: 0, y: 0 }, manual: true }));
+    let frames = 1;
+    while (p.mode !== 'manual' && frames < 10) { w.step(DT, {}); frames++; }
+    const ev = w.drainEvents().find(e => e.type === 'modeChanged') as any;
+    check('Preluare: input manual cu deplasare în auto_dungeon (boss) → manual în primul pas simulat, modeChanged takeover=true',
+      p.mode === 'manual' && !!ev && ev.takeover === true && ev.mode === 'manual' && ev.pid === 'p1' && st === 'Luptă cu Turnătorul' && w.time - t0 <= DT * 1.5,
+      `status anterior=${st} cadre=${frames} hitstop la apăsare=${hs}`);
+  }
+
+  // ───────── (6) eschiva prin undă ─────────
+  {
+    let dodged = 0, dashed = 0;
+    const N = 8;
+    for (let k = 0; k < N; k++) {
+      const w = new World(70 + k);
+      w.debugSkipTo('arena');
+      const p = w.players[0];
+      w.setMode(p.id, 'auto_dungeon');
+      const a = k * 0.8, r = 180 + (k % 4) * 80;
+      p.hero.pos = { x: Math.cos(a) * r, y: Math.sin(a) * r };
+      const wave: Hazard = { kind: 'wave', center: { x: 0, y: 0 }, r: 78, thickness: 46, speed: 330, maxR: 600, damage: 24, hitHero: false };
+      w.hazards.push(wave);
+      let hit = false, sawStatus = false;
+      for (let i = 0; i < 60 * 2.2; i++) {
+        w.step(DT, {});
+        if (p.botStatus === 'Evită unda') sawStatus = true;
+        for (const e of w.drainEvents()) {
+          if (e.type === 'heroHurt' && e.source === 'wave') hit = true;
+          if (e.type === 'dash') dashed++;
+        }
+      }
+      if (!hit && sawStatus) dodged++;
+    }
+    check('Auto-dungeon: eschivează prin undă în majoritatea încercărilor', dodged >= N - 1 && dashed >= N - 1, `${dodged}/${N} evitate, eschive=${dashed}`);
+  }
+
+  // Auto-dungeon: iese din jetul de foc semnalizat.
+  {
+    const w = new World(81);
+    w.debugSkipTo('furnaces');
+    const p = w.players[0];
+    w.setMode(p.id, 'auto_dungeon');
+    let fire = 0, saw = false;
+    for (let i = 0; i < 60 * 30 && w.dungeon.roomId === 'furnaces'; i++) {
+      w.step(DT, {});
+      if (p.botStatus === 'Evită jetul de foc') saw = true;
+      for (const e of w.drainEvents()) if (e.type === 'heroHurt' && e.source === 'fire') fire++;
+    }
+    check('Auto-dungeon: Cuptoarele fără arsuri de la jeturi (iese din fâșia semnalizată)', fire === 0, `arsuri=${fire} status văzut=${saw}`);
+  }
+
+  function run0(w: World, s: number) { for (let i = 0; i < Math.round(s / DT); i++) w.step(DT, input({ aim: { x: 300, y: 300 }, manual: true }) as InputState); }
+  void len;
+}
