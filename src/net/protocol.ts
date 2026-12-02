@@ -2,8 +2,11 @@
 //
 // Client → server (C2S):
 //   hello   { t:'hello', v, charId, name, mode:'solo'|'create'|'join', code? }   intrare / reconectare (același charId + cod = același erou)
-//   i       { t:'i', q, m:[x,y], a:[x,y], c:[melee,spear,dash] }                   input; c = CONTOARE cumulative de apăsări (robuste la pierderi/duplicate)
+//   i       { t:'i', q, m:[x,y], a:[x,y], c:{melee,spear,dash,skill1,...}, f? }     input; c = CONTOARE cumulative de apăsări per acțiune
+//                                                                                   (orice câmp `<x>Pressed` din InputState, generic; robuste la pierderi/duplicate);
+//                                                                                   f = alte câmpuri booleene ale InputState (ex. manual)
 //   mod     { t:'mod', mod }                                                        alegerea modificării suliței
+//   act     { t:'act', fn, args }                                                   alegeri per jucător (chooseMod / chooseRune / setMode — doar din listă)
 //   restart { t:'restart' }                                                         partidă nouă cu aceiași jucători (după victorie/înfrângere sau solo)
 //   ping    { t:'ping', ts }
 //   debug   { t:'debug', op, arg? }                                                 doar dacă serverul are allowDebug
@@ -46,8 +49,9 @@ export type HelloMode = 'solo' | 'create' | 'join';
 
 export type C2S =
   | { t: 'hello'; v: number; charId: string; name: string; mode: HelloMode; code?: string }
-  | { t: 'i'; q: number; m: [number, number]; a: [number, number]; c: [number, number, number] }
+  | { t: 'i'; q: number; m: [number, number]; a: [number, number]; c: Record<string, number>; f?: Record<string, boolean> }
   | { t: 'mod'; mod: ModId }
+  | { t: 'act'; fn: string; args: (string | number | boolean)[] }
   | { t: 'restart' }
   | { t: 'ping'; ts: number }
   | { t: 'debug'; op: string; arg?: unknown }
@@ -73,13 +77,36 @@ export interface WireSnapshot {
 
 const r2 = (n: number) => Math.round(n * 100) / 100;
 
+/** Metodele World pe care un client le poate cere pentru propriul jucător (ultimul argument = pid). */
+export const ACT_WHITELIST = ['chooseMod', 'chooseRune', 'setMode'];
+
+/**
+ * Contoarele de apăsări ale clientului: fiecare câmp `<x>Pressed` adevărat din InputState incrementează c[x].
+ * Generic: o acțiune nouă în InputState (ex. skill3Pressed) trece automat prin rețea.
+ */
+export function countPresses(inp: InputState, counters: Record<string, number>): boolean {
+  let any = false;
+  for (const [k, v] of Object.entries(inp)) {
+    if (k.endsWith('Pressed') && v === true) { const a = k.slice(0, -7); counters[a] = (counters[a] ?? 0) + 1; any = true; }
+  }
+  return any;
+}
+
+/** Celelalte câmpuri booleene (nu *Pressed) — ex. `manual`. */
+export function inputFlags(inp: InputState): Record<string, boolean> | undefined {
+  let f: Record<string, boolean> | undefined;
+  for (const [k, v] of Object.entries(inp)) if (typeof v === 'boolean' && !k.endsWith('Pressed')) (f ??= {})[k] = v;
+  return f;
+}
+
 /** Codifică intenția clientului. Apăsările sunt contoare cumulative, nu booleeni. */
-export function encodeInput(q: number, inp: InputState, counters: [number, number, number]): C2S {
-  return { t: 'i', q, m: [r2(inp.move.x), r2(inp.move.y)], a: [Math.round(inp.aim.x), Math.round(inp.aim.y)], c: counters };
+export function encodeInput(q: number, inp: InputState, counters: Record<string, number>): C2S {
+  const f = inputFlags(inp);
+  return { t: 'i', q, m: [r2(inp.move.x), r2(inp.move.y)], a: [Math.round(inp.aim.x), Math.round(inp.aim.y)], c: { ...counters }, ...(f ? { f } : {}) };
 }
 
 export function sanitizeName(raw: unknown): string {
-  const s = String(raw ?? '').replace(/[\u0000-\u001f\u007f-\u009f​-‏‪-‮⁠-⁯]/g, '').trim();
+  const s = String(raw ?? '').replace(/[\u0000-\u001f\u007f-\u009f\u200b-\u200f\u202a-\u202e\u2060-\u206f]/g, '').trim();
   return (s || 'Vânător').slice(0, 20);
 }
 

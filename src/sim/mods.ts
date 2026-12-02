@@ -112,5 +112,9 @@ export function updateHazards(w: World, dt: number) {
       w.cur = w.players[0];
     }
   }
-  w.hazards = w.hazards.filter(hz => (hz.kind === 'ember' || hz.kind === 'seal' ? hz.life > 0 : hz.r < hz.maxR));
+  w.hazards = w.hazards.filter(hz => {
+    if (hz.kind === 'wave') return hz.r < hz.maxR;
+    if (hz.kind === 'ember' || hz.kind === 'seal') return hz.life > 0;
+    return true; // hazardele altor sisteme (jeturi, cioburi) își gestionează singure durata
+  });
 }

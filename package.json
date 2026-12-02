@@ -7,7 +7,10 @@
     "dev": "vite --host",
     "build": "tsc --noEmit && vite build",
     "preview": "vite preview --host",
-    "test:sim": "tsx tests/sim/run.ts"
+    "test:sim": "tsx tests/sim/run.ts",
+    "test:net": "tsx tests/net/run.ts",
+    "server": "tsx server/index.ts",
+    "test:e2e:coop": "npm run build && node tests/e2e/coop.cjs"
   },
   "dependencies": {
     "phaser": "^3.90.0",

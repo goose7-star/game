@@ -10,6 +10,7 @@ export default async function (t: any) {
   /** Lume curată: fără manechine, iar tutorialul nu mai avansează singur spre wave1. */
   const fresh = (seed: number, mod: ModId = 'none') => {
     const w = new World(seed, { mod });
+    w.debugSkipTo('arena');
     clearEnemies(w);
     w.director.clearT = -1e9;
     w.drainEvents();
@@ -271,6 +272,7 @@ export default async function (t: any) {
   const press = (aim: Vec, k: 'skill1Pressed' | 'skill2Pressed') => input({ aim, [k]: true } as any);
   const arena = (seed: number, loadout?: any, runes: string[] = []) => {
     const w = new World(seed, { players: [{ id: 'A', name: 'A', loadout }, { id: 'B', name: 'B' }] });
+    w.debugSkipTo('arena');
     clearEnemies(w);
     w.director.clearT = -1e9;
     for (const p of w.players) p.hero.pos = { x: p.id === 'A' ? 100 : 0, y: 380 };

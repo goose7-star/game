@@ -52,7 +52,9 @@ export interface PlayerLoadout {
 export type ControlMode = 'manual' | 'auto_combat' | 'auto_dungeon';
 
 export type Phase =
-  | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat';
+  | 'tutorial' | 'wave1' | 'wave2' | 'reward' | 'wave3' | 'bossIntro' | 'boss' | 'victory' | 'defeat'
+  /** Expediția în curs (camerele 1–3); camera Clopotului folosește 'bossIntro' / 'boss'. Starea camerei e în w.director.dungeon. */
+  | 'expedition';
 
 export interface Hero {
   pos: Vec;
@@ -177,12 +179,19 @@ export type Hazard =
   /** Unda circulară a clopotului. Rănește eroul când banda trece peste el. */
   /** Sigiliu de jar (E): zonă de foc la sol. Rănește orice inamic; `owner` e jucătorul care l-a pus. */
   | { kind: 'seal'; pos: Vec; radius: number; life: number; maxLife: number; owner: string; explosive: boolean; dmgMul: number; tickCd: number; ext: number }
-  | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean; hitPids?: string[] };
+  | { kind: 'wave'; center: Vec; r: number; thickness: number; speed: number; maxR: number; damage: number; hitHero: boolean; hitPids?: string[] }
+  /**
+   * Jet de foc al cuptoarelor (Nyx): dreptunghi from `origin` pe `dir`. Ciclu: idle → warn (telegraph, `t`/`warn` = progres)
+   * → fire (rănește eroii din dreptunghi) → idle. `r`/`maxR` există doar pentru filtrul din mods.ts (nu se folosesc).
+   */
+  | { kind: 'firejet'; origin: Vec; dir: Vec; length: number; width: number; state: 'idle' | 'warn' | 'fire'; t: number; warn: number; fire: number; damage: number; r: number; maxR: number }
+  /** Ciob care cade din clopotul crăpat (Nyx): cerc semnalizat (warn, progres t/warn), apoi impact (rănește), apoi ruină scurtă. */
+  | { kind: 'shard'; pos: Vec; radius: number; state: 'warn' | 'impact'; t: number; warn: number; damage: number; r: number; maxR: number };
 
 export type PickupKind = 'heal' | 'relic';
 export interface Pickup { id: number; kind: PickupKind; pos: Vec; t: number }
 
-export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet' | 'bolt' | 'seal';
+export type DamageSource = 'melee' | 'throw' | 'return' | 'ember' | 'enemy' | 'wave' | 'slam' | 'rivet' | 'bolt' | 'seal' | 'fire' | 'shard';
 
 export type GameEvent = ({ pid?: string }) & (
   | { type: 'hit'; pos: Vec; amount: number; source: DamageSource; enemyId: number; heavy: boolean; killed: boolean }
@@ -217,7 +226,22 @@ export type GameEvent = ({ pid?: string }) & (
   | { type: 'sealExplode'; pos: Vec; radius: number }
   /** Inamic tras de Cârlig printr-un sigiliu: se aprinde (daune bonus + ardere). */
   | { type: 'ignite'; pos: Vec; enemyId: number }
-  | { type: 'playerJoined'; pos: Vec });
+  | { type: 'playerJoined'; pos: Vec }
+  // ── Expediție (Nyx) ──
+  /** Obiectivul camerei îndeplinit: poarta se deschide. */
+  | { type: 'gateOpen'; roomId: string; pos: Vec }
+  /** Echipa a intrat într-o cameră nouă. */
+  | { type: 'roomEnter'; roomId: string; name: string; index: number }
+  /** Clopotul a crăpat (Turnătorul la 50% viață): geometria camerei s-a schimbat. */
+  | { type: 'bellCrack'; pos: Vec }
+  /** Un erou căzut a fost ridicat de coleg (pid = cel ridicat, by = cel care l-a ridicat). */
+  | { type: 'revive'; pos: Vec; by: string }
+  /** Un jet de foc s-a aprins (pentru sunet). */
+  | { type: 'fireJet'; pos: Vec; dir: Vec }
+  /** Un ciob a lovit podeaua. */
+  | { type: 'shardImpact'; pos: Vec; radius: number }
+  /** Jucătorul (pid) și-a ales o rună la altar. */
+  | { type: 'runeChosen'; rune: RuneId });
 
 export interface RunStats {
   time: number;

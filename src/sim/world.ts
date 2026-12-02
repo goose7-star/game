@@ -11,7 +11,7 @@ import { updateSpear } from './spear';
 import { updateSkills, updateSkillEffects } from './skills';
 import { updateHazards } from './mods';
 import { updateEnemies, makeEnemy } from './enemies';
-import { updateDirector, initDirector, debugSkipTo, type DirectorState } from './director';
+import { updateDirector, initDirector, debugSkipTo, chooseRune, type DirectorState } from './director';
 
 /** Un jucător din partidă. Identitatea (id) e separată de numele afișat. */
 export interface Player {
@@ -170,6 +170,12 @@ export class World {
   }
 
   enemyById(id: number) { return this.enemies.find(e => e.id === id); }
+
+  /** Starea expediției (cameră, obiectiv, poartă, navigare) — citită de HUD și de automatizare. */
+  get dungeon() { return this.director.dungeon; }
+
+  /** Alegerea runei la altar — doar pentru jucătorul dat. */
+  chooseRune(pid: string, rune: RuneId) { return chooseRune(this, pid, rune); }
 
   /** Doar pentru testare: sare direct la o fază a partidei. */
   debugSkipTo(phase: string) { debugSkipTo(this, phase); }

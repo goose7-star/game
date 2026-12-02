@@ -39,6 +39,7 @@ export function clearEnemies(w: World) {
 // ───────── Proba principală a conceptului: lovitură exclusiv la întoarcere ─────────
 {
   const w = new World(1);
+  w.debugSkipTo('arena');
   clearEnemies(w);
   w.hero.pos = { x: 0, y: 300 };
   const target = w.spawnEnemy('dummy', { x: 250, y: 300 });
@@ -66,6 +67,7 @@ export function clearEnemies(w: World) {
 // ───────── Retur spre poziția CURENTĂ (eroul se mișcă în timpul rechemării) ─────────
 {
   const w = new World(2);
+  w.debugSkipTo('arena');
   clearEnemies(w);
   w.hero.pos = { x: 0, y: 300 };
   const aim = { x: 0, y: -100 };
@@ -86,6 +88,7 @@ export function clearEnemies(w: World) {
 // ───────── Aruncare la marginea arenei: recuperabilă prin rechemare și pe jos ─────────
 {
   const w = new World(3);
+  w.debugSkipTo('arena');
   clearEnemies(w);
   w.hero.pos = { x: 300, y: 300 };
   const aim = { x: 2000, y: 2000 };
@@ -107,6 +110,7 @@ export function clearEnemies(w: World) {
 // ───────── Aruncarea în clopot ─────────
 {
   const w = new World(4);
+  w.debugSkipTo('arena');
   clearEnemies(w);
   w.hero.pos = { x: 250, y: 250 };
   const aim = { x: -200, y: -200 };

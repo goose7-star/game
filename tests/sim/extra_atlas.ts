@@ -7,6 +7,7 @@ export default async function (t: any) {
   const inp = (o: any = {}) => ({ ...emptyInput(), ...o });
   {
     const w = new World(7, { players: [{ id: 'A', name: 'Flavius' }, { id: 'B', name: 'Prieten' }] });
+    w.debugSkipTo('arena');
     w.enemies = [];
     const A = w.player('A')!, B = w.player('B')!;
     check('Duo: doi eroi distincți, poziții diferite', w.players.length === 2 && (A.hero.pos.x !== B.hero.pos.x || A.hero.pos.y !== B.hero.pos.y));
@@ -22,6 +23,7 @@ export default async function (t: any) {
     check('Duo: ambii jucători lovesc același inamic, atribuit corect', hits.includes('A') && hits.includes('B'), `pid=${hits}`);
     // Sulița lui B lovește la retur, independent de A.
     const w2 = new World(8, { players: [{ id: 'A', name: 'a' }, { id: 'B', name: 'b' }] });
+    w2.debugSkipTo('arena');
     w2.enemies = [];
     const B2 = w2.player('B')!;
     B2.hero.pos = { x: 0, y: 300 };
