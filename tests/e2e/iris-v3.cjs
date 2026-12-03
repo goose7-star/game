@@ -42,7 +42,7 @@ const which = process.argv[2] || 'all';
     await page.evaluate(() => window.__game.debug.skipTo('crypt'));
     await page.waitForTimeout(2500); await hero(-560, 0, 0, 0); await shot('cripta-galerie');
     await page.evaluate(() => window.__game.debug.skipTo('crypt_ossuary'));
-    await page.waitForTimeout(2500); await hero(20, 0, 190, 0);
+    await page.waitForTimeout(2500); await hero(60, 40, 190, 0); await page.waitForTimeout(1500); console.log('[CV', JSON.stringify(await page.evaluate(() => window.__game.world.enemies.map(e => [e.variant, window.__game.toCanvas(e.pos.x, e.pos.y), e.pos]))));
     for (let i = 0; i < 3; i++) await shot('cripta-clopotar-' + i);
     await page.evaluate(() => { const w = window.__game.serverWorld; console.log(JSON.stringify(w.enemies.map(e => [e.kind, e.variant, e.guardId, e.guardRadius, e.id, Math.round(e.pos.x), Math.round(e.pos.y), e.alive, e.state])), JSON.stringify(w.players[0].hero.pos)); });
   }

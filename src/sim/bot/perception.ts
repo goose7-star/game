@@ -2,6 +2,8 @@
 import { CFG } from '../config';
 import { BOSS } from '../boss';
 import { EN } from '../enemies';
+import { CANTOR } from '../boss_cantor';
+import { CR } from '../dungeon/variants';
 import { inObstacle, insideGeom } from '../geom';
 import { dist, distPointSeg, dot, len } from '../math';
 import type { Enemy, Vec } from '../types';
@@ -10,12 +12,16 @@ import type { Player, World } from '../world';
 /** Zonă periculoasă: cerc sau dreptunghi orientat (origine, direcție, lungime, semilățime). tti = timp până la impact (s). */
 export type Zone =
   | { shape: 'circle'; c: Vec; r: number; tti: number; label: string }
-  | { shape: 'rect'; o: Vec; dir: Vec; length: number; half: number; back: number; tti: number; label: string };
+  | { shape: 'rect'; o: Vec; dir: Vec; length: number; half: number; back: number; tti: number; label: string }
+  /** Sector de inel (sectorul incins): raze [rIn, rOut], unghiuri [a0, a1] (a1 > a0). */
+  | { shape: 'sector'; c: Vec; rIn: number; rOut: number; a0: number; a1: number; tti: number; label: string };
 
 const HR = CFG.hero.radius;
 /** Inelul clopotului nu rănește: fuga din el nu consumă eschiva (trebuie păstrată pentru undă). */
 export const RING = 'Se ferește de clopot';
 const M = 6; // marjă de siguranță
+/** Ecoul devine zonă periculoasă în ultimele ~0,85 s ale întârzierii. */
+export const ECHO_WARN = 0.85;
 
 export function enemyName(e: Enemy): string {
   if (e.kind === 'grunt') return 'Zgură';
@@ -46,6 +52,14 @@ export function pickByPref(list: Enemy[], from: Vec, pref: 'nearest' | 'weakest'
 
 export function inZone(z: Zone, p: Vec, m = 0): boolean {
   if (z.shape === 'circle') return dist(p, z.c) < z.r + m;
+  if (z.shape === 'sector') {
+    const d = dist(p, z.c);
+    if (d < z.rIn - m || d > z.rOut + m) return false;
+    let da = (Math.atan2(p.y - z.c.y, p.x - z.c.x) - z.a0) % (Math.PI * 2);
+    if (da < 0) da += Math.PI * 2;
+    const ext = d > 1 ? m / d : 0;
+    return da <= z.a1 - z.a0 + ext || da >= Math.PI * 2 - ext;
+  }
   const rx = p.x - z.o.x, ry = p.y - z.o.y;
   const fwd = rx * z.dir.x + ry * z.dir.y;
   const lat = Math.abs(rx * -z.dir.y + ry * z.dir.x);
@@ -60,14 +74,20 @@ export function collectZones(w: World, p: Player): Zone[] {
     const t = e.telegraph;
     if (!e.alive || !t) continue;
     if (t.kind === 'circle') {
-      zs.push({ shape: 'circle', c: t.center, r: t.radius + HR * 0.6 + M, tti: (1 - t.progress) * EN.grunt.windup, label: 'Evită lovitura' });
+      // Punctul în care apare clona unui Ecou nu rănește.
+      if (e.state === 'split') continue;
+      const wind = e.variant === 'cantor' ? CANTOR.cryWindup : e.variant === 'elite' ? CR.elite.slamWindup : EN.grunt.windup;
+      zs.push({ shape: 'circle', c: t.center, r: t.radius + HR * 0.6 + M, tti: (1 - t.progress) * wind, label: 'Evită lovitura' });
     } else if (t.kind === 'line') {
       // Cât timp urmărește eroul, fuga laterală nu ajută; zona contează după blocare.
       if (t.locked) zs.push({ shape: 'rect', o: t.from, dir: t.dir, length: t.length, half: EN.riveter.rivetRadius + HR + M, back: 0, tti: (1 - t.progress) * EN.riveter.aim + 0.03, label: 'Evită nitul' });
     } else if (t.kind === 'rect') {
-      const wind = e.ai.phase2 ? BOSS.slamWindup2 : BOSS.slamWindup;
+      const wind = e.variant === 'cantor' ? CANTOR.noteWindup * (e.ai.cried ? CANTOR.fast : 1)
+        : e.variant === 'echo' || e.variant === 'clone' ? CR.echo.windup
+        : e.variant === 'elite' ? CR.elite.chargeWindup
+        : e.ai.phase2 ? BOSS.slamWindup2 : BOSS.slamWindup;
       zs.push({ shape: 'rect', o: t.origin, dir: t.dir, length: t.length + HR * 0.5 + M, half: t.width / 2 + HR * 0.5 + M, back: HR * 0.5, tti: (1 - t.progress) * wind, label: 'Evită ciocanul' });
-    } else if (t.kind === 'ring') {
+    } else if (t.kind === 'ring' && e.variant !== 'bellringer') { // bătaia Clopotarului cheamă un Ecou, nu rănește
       // Unda pornește de la marginea clopotului: nu sta lipit de inel (dash-ul n-ar avea loc).
       const dur = e.state === 'crackWindup' ? BOSS.crackWindup : e.state === 'bellGap' ? BOSS.waveGap : BOSS.bellWindup;
       zs.push({ shape: 'circle', c: t.center, r: t.radius + 40, tti: (1 - t.progress) * dur, label: RING });
@@ -85,6 +105,24 @@ export function collectZones(w: World, p: Player): Zone[] {
       zs.push({ shape: 'rect', o: hz.origin, dir: hz.dir, length: hz.length + HR * 0.5 + M, half: hz.width / 2 + HR * 0.5 + M, back: HR * 0.5 + M, tti, label: 'Evită jetul de foc' });
     } else if (hz.kind === 'shard' && hz.state === 'warn') {
       zs.push({ shape: 'circle', c: hz.pos, r: hz.radius + HR * 0.6 + M, tti: hz.warn - hz.t, label: 'Evită cioburile' });
+    } else if (hz.kind === 'echo') {
+      // Periculos în ultimele ECHO_WARN s ale întârzierii și cât lovește.
+      const tti = hz.state === 'strike' ? 0 : (hz.n === 0 ? hz.delay : hz.gap) - hz.t;
+      if (tti > ECHO_WARN) continue;
+      if (hz.shape === 'circle') zs.push({ shape: 'circle', c: hz.path[0], r: hz.radius + HR * 0.6 + M, tti, label: 'Evită ecoul' });
+      else {
+        const L = dist(hz.path[0], hz.path[1]);
+        if (L < 1) continue;
+        const dir = { x: (hz.path[1].x - hz.path[0].x) / L, y: (hz.path[1].y - hz.path[0].y) / L };
+        zs.push({ shape: 'rect', o: hz.path[0], dir, length: L + HR * 0.5 + M, half: hz.width / 2 + HR * 0.5 + M, back: HR * 0.5 + M, tti, label: 'Evită ecoul' });
+      }
+    } else if (hz.kind === 'hot_sector') {
+      const tti = hz.state === 'hot' ? 0 : hz.warn - hz.t;
+      const mg = HR * 0.5 + M;
+      zs.push({ shape: 'sector', c: hz.center, rIn: hz.rIn - mg, rOut: hz.rOut + mg, a0: hz.a0, a1: hz.a1, tti, label: 'Evită sectorul încins' });
+    } else if (hz.kind === 'plate' && hz.state !== 'idle') {
+      const tti = hz.state === 'lit' ? 0 : Math.max(0, (room.plates?.warn ?? 0.8) - hz.t);
+      zs.push({ shape: 'circle', c: hz.pos, r: hz.radius + HR * 0.4 + M, tti, label: 'Evită placa' });
     }
   }
   for (const pr of w.projectiles) {
@@ -106,7 +144,12 @@ export function zoneAt(zs: Zone[], p: Vec, m = 0): Zone | null {
 }
 
 export function safeSpot(w: World, p: Vec, zs: Zone[], m = 0): boolean {
-  return insideGeom(w.geom, p, HR + 6) && !inObstacle(w.geom, p, HR + 4) && !zoneAt(zs, p, m);
+  return insideGeom(w.geom, p, HR + 6) && !inObstacle(w.geom, p, HR + 4) && !zoneAt(zs, p, m) && !bodyAt(w, p);
+}
+
+/** Punctul e ocupat de corpul unui inamic mare (boss, elită, Clopotar) — eroul nu poate sta acolo. */
+export function bodyAt(w: World, p: Vec): boolean {
+  return w.enemies.some(e => e.alive && e.kind !== 'dummy' && !e.hooked && e.radius >= 22 && dist(p, e.pos) < e.radius + HR + 4);
 }
 
 const DIRS: Vec[] = Array.from({ length: 16 }, (_, k) => ({ x: Math.cos((k * Math.PI) / 8), y: Math.sin((k * Math.PI) / 8) }));

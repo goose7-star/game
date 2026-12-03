@@ -122,7 +122,11 @@ export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan 
       status = here.label;
       // Eschiva de urgență: mersul nu mai ajunge la timp, iar invulnerabilitatea acoperă impactul.
       const walkT = de / (CFG.hero.speed * h.speedMul) + 0.06;
-      if (here.label !== RING && h.dashCd <= 0 && h.dashT <= 0 && walkT > here.tti && here.tti < 0.22 && (here.tti > 0.02 || de <= 150)) plan.dash = true;
+      if (here.label !== RING && h.dashCd <= 0 && h.dashT <= 0 && walkT > here.tti && here.tti < 0.22 && (here.tti > 0.02 || de <= 150)) {
+        // Eschiva trebuie să aterizeze într-un loc sigur (altfel duce eroul în zona vecină).
+        const dd = dashDir(w, zs, h.pos, move);
+        if (dd) { plan.dash = true; move = dd; }
+      }
     }
   } else mem.escape = null;
 
@@ -163,6 +167,22 @@ export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan 
 }
 
 const len2 = (v: Vec) => v.x * v.x + v.y * v.y;
+
+/** Direcția de eschivă cu aterizare sigură, cât mai aproape de `pref` (sau null). */
+function dashDir(w: World, zs: ReturnType<typeof collectZones>, from: Vec, pref: Vec): Vec | null {
+  const L = CFG.hero.dashSpeed * CFG.hero.dashTime + CFG.hero.speed * 0.05;
+  let best: Vec | null = null, bs = -Infinity;
+  for (let k = 0; k < 24; k++) {
+    const a = (k * Math.PI) / 12;
+    const d = { x: Math.cos(a), y: Math.sin(a) };
+    let ok = true;
+    for (const f of [0.55, 1]) if (!safeSpot(w, add(from, scale(d, L * f)), zs, 4)) { ok = false; break; }
+    if (!ok) continue;
+    const sc = d.x * pref.x + d.y * pref.y;
+    if (sc > bs) { bs = sc; best = d; }
+  }
+  return best;
+}
 
 export function planToInput(plan: Plan): InputState {
   return {
