@@ -1,7 +1,7 @@
 // Adaptorul WindowsBackend ← ProfileService + progression (Nexus). Ferestrele din src/ui/windows.ts lucrează pe contractul
 // local WindowsBackend (src/ui/windows-types.ts); aici îl traducem în Profile v2 și în operațiile ProfileService.
 // Nu conține reguli: totul vine din progression.ts / gear.ts / ops (aceleași funcții ca pe server).
-import { DUNGEONS as UI_DUNGEONS, type DungeonId, type ExpeditionRequest, type UiChoice, type UiCompareLine, type UiItem, type UiLootEntry, type UiProfile, type UiRebornInfo, type UiResult, type UiShopOffer, type WindowsBackend } from '../ui/windows-types';
+import { DUNGEONS as UI_DUNGEONS, type DungeonId, type ExpeditionRequest, type UiChoice, type UiCompareLine, type UiItem, type UiLootEntry, type UiPrefs, type UiProfile, type UiRebornInfo, type UiResult, type UiShopOffer, type WindowsBackend } from '../ui/windows-types';
 import { DUNGEONS as SIM_DUNGEONS } from '../sim/dungeon/registry';
 import type { EffectId, SkillId } from '../sim/types';
 import type { ProfileService, OpOutcome } from './service';
@@ -48,6 +48,9 @@ export class ProfileWindowsAdapter implements WindowsBackend {
     }
     const gear = p.choices.find(c => !c.picked && c.kind === 'gear' && c.options.length === 2 && c.options.every(o => o.item));
     const pendingChoice: UiChoice | null = gear ? { id: gear.id, title: gear.title, options: [toUiItem(gear.options[0].item!), toUiItem(gear.options[1].item!)] } : null;
+    const mg = p.choices.find(c => !c.picked && c.kind === 'magic');
+    const pendingMagic = mg ? { id: mg.id, title: mg.title, options: mg.options.map(o => ({ id: o.id, label: o.label, desc: o.desc })) } : null;
+    const pr = p.botPrefs;
     const lr = p.stats.lastRun;
     return {
       name: p.name, level: p.level, xp: p.xp, xpNext: xpToNext(p.level), bronze: p.bronze, rebirths: p.rebirths, maxRebirths: PROGRESSION.maxRebirths,
@@ -55,6 +58,8 @@ export class ProfileWindowsAdapter implements WindowsBackend {
       inventory: p.inventory.map(toUiItem), equipped: { ...p.equipped }, skills: { ...p.skills }, unlockedSkills: [...p.unlockedSkills],
       evolutions: { ...p.evolutions }, mastery, permanentRunes: [...p.permanentRunes], altarRune: this.altarRune(), dungeons,
       pursuit: { base: p.pursuit?.base ?? null, progress: p.pursuit?.pity ?? 0, need: PITY_N }, pendingChoice,
+      pendingMagic, evolutionsUnlocked: structuredClone(p.evolutionsUnlocked ?? {}),
+      prefs: { branch: pr.branch ?? 'elite', novaReserve: pr.novaReserve ?? true, storm: pr.storm ?? 'groups' },
       lastRun: this.last ?? (lr ? { dungeon: lr.dungeonId as DungeonId, difficulty: lr.difficulty as 'normal' | 'veteran', count: 1 } : undefined),
     };
   }
@@ -99,6 +104,7 @@ export class ProfileWindowsAdapter implements WindowsBackend {
     if (c.ok) this.last = { dungeon: req.dungeon, difficulty: req.difficulty, count: req.count };
     return c.ok ? { ok: true } : { ok: false, error: c.error };
   }
+  async setPrefs(prefs: Partial<UiPrefs>) { await this.svc.setPrefs(prefs); return { ok: true }; }
   async claimChoice(choiceId: string, itemId: string) { return res(await this.svc.claimChoice(choiceId, itemId)); }
   rebornCheck(): UiRebornInfo | null { const p = this.p; if (!p) return null; const r = rebornCheck(p); return { ok: r.ok, reasons: r.reasons, runeChoices: r.runeChoices, preview: r.preview }; }
   reborn(rune: EffectId | null, requestId: string) { return this.svc.reborn(rune as never, requestId).then(r => ({ applied: r.applied, error: r.error })); }

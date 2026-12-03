@@ -5,8 +5,8 @@ import type { SkillId } from '../sim/types';
 export type Difficulty = 'normal' | 'veteran';
 export const DIFFICULTIES: Difficulty[] = ['normal', 'veteran'];
 
-/** Măiestria necesară pentru evoluțiile unei magii: prima la 60, a doua la 160 (deblocare automată, în ordinea din carte). */
-export const MASTERY_THRESHOLDS = [60, 160] as const;
+/** Măiestria necesară pentru evoluțiile unei magii: prima la 150, a doua la 400 (deblocare automată, în ordinea din carte). */
+export const MASTERY_THRESHOLDS = [150, 400] as const;
 /** Câte victorii fără piesa urmărită garantează piesa (pity). */
 export const PITY_N = 3;
 /** Măiestria bonus a recompensei „challenge” (alegere magică). */

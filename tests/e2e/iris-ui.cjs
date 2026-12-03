@@ -38,6 +38,8 @@ const PORT = 5201, OUT = __dirname + '/shots/';
       permanentRunes: ['chain_bolt'], altarRune: null,
       dungeons: { foundry: { unlocked: true, wins: 1 }, crypt: { unlocked: false, wins: 0 } },
       pursuit: { base: 'conductor_ring', progress: 2, need: 3 }, pendingChoice: null,
+      pendingMagic: { id: 'm1', title: 'Recompensa provocării: alege o binecuvântare magică', options: [{ id: 'mastery:bolt', label: 'Măiestrie: Fulger', desc: '+50 măiestrie pentru Fulger.' }, { id: 'evo:storm_eye', label: 'Evoluție: Ochiul furtunii', desc: 'Deblochezi evoluția pentru Furtună.' }] },
+      prefs: { branch: 'elite', novaReserve: true, storm: 'groups' },
     };
     const subs = []; const calls = [];
     const emit = () => subs.forEach(f => f());
@@ -51,7 +53,8 @@ const PORT = 5201, OUT = __dirname + '/shots/';
       buy: ok, sell: async id => { calls.push('sell:' + id); p = { ...p, inventory: p.inventory.filter(i => i.id !== id), bronze: p.bronze + 10 }; emit(); return { ok: true }; },
       setSkills: async (q, e) => { p = { ...p, skills: { q, e } }; emit(); return { ok: true }; },
       setEvolution: async (s, e) => { const ev = { ...p.evolutions }; if (e) ev[s] = e; else delete ev[s]; p = { ...p, evolutions: ev }; emit(); return { ok: true }; },
-      setPursuit: ok, claimChoice: async (c, i) => { calls.push('claim:' + i); p = { ...p, pendingChoice: null }; emit(); return { ok: true }; },
+      setPrefs: async x => { p = { ...p, prefs: { ...p.prefs, ...x } }; calls.push('prefs:' + JSON.stringify(x)); emit(); return { ok: true } },
+      setPursuit: ok, claimChoice: async (c, i) => { calls.push('claim:' + i); p = { ...p, pendingChoice: null, pendingMagic: null }; emit(); return { ok: true }; },
       dungeonLoot: (d, diff) => [
         { base: 'conductor_ring', name: 'Inelul de conductor', slot: 'ring', rarity: 'legendar', note: 'retur încărcat' },
         { base: 'ember_ring', name: 'Inelul de jar', slot: 'ring', rarity: 'rar', note: 'suliță aprinsă' },
@@ -81,7 +84,7 @@ const PORT = 5201, OUT = __dirname + '/shots/';
   await jc('#wnd [data-skill=bolt]'); await jc('#wnd [data-a=evo][data-eff=overcharge]'); await jc('#wnd [data-a=slot][data-slot=e]'); await shot('atelier-schimbat');
   await jc('#wnd [data-a=close]');
   await page.evaluate(() => window.__w.openForNpc('gate')); await shot('poarta');
-  await page.selectOption('#wnd select[data-count]', '5'); await jc('#wnd [data-pu=ember_ring]'); await shot('poarta-auto');
+  await page.selectOption('#wnd select[data-count]', '5'); await jc('#wnd [data-pu=ember_ring]'); await page.selectOption('#wnd select[data-pref=branch]', 'challenge'); await shot('poarta-auto');
   await jc('#wnd [data-a=go]'); await page.waitForTimeout(200);
   console.log('plecare:', JSON.stringify(await page.evaluate(() => window.__calls.slice(-1))));
   await page.evaluate(() => window.__setP({ ...window.__be.view(), level: 5 }));
@@ -130,6 +133,7 @@ const PORT = 5201, OUT = __dirname + '/shots/';
     window.__hud.update(fw, []);
   });
   await shot('final');
+  console.log('prefs:', JSON.stringify(await page.evaluate(() => window.__calls.filter(c => typeof c === 'string' && c.startsWith('prefs')))));
   console.log('erori:', JSON.stringify(errs));
   await b.close(); vite.kill();
 })().catch(e => { console.error(e); process.exit(1); });

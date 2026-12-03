@@ -8,7 +8,7 @@ import type { ControlMode, EffectId, GameEvent, GearEffectId, ModId, Phase, Rune
 import type { World } from '../sim/world';
 import type { RewardNotice, SeriesState } from '../profile/service';
 import { esc, rewardHtml } from './refuge';
-import { SKILL_ICON, SOURCE_LABEL, buildSentences, choiceCardsHtml } from './windows';
+import { SKILL_ICON, SOURCE_LABEL, buildSentences, choiceCardsHtml, magicChoiceHtml } from './windows';
 import type { WindowsBackend } from './windows-types';
 import type { ProfileService } from '../profile/service';
 
@@ -526,8 +526,10 @@ export class Hud {
   /** Alegerea 1-din-2 după primul Turnător (cărți mari, cu comparare). */
   private endChoiceHtml(): string {
     const p = this.be?.view();
-    if (!this.be || !p?.pendingChoice) return '';
-    return `<div class="reward" style="max-width:720px;text-align:center"><div class="rh">${esc(p.pendingChoice.title)}</div><div class="small">Alege una dintre cele două piese — cealaltă rămâne în pradă doar pentru această alegere.</div>${choiceCardsHtml(this.be, p, p.pendingChoice)}</div>`;
+    if (!this.be || !p) return '';
+    const magic = p.pendingMagic ? `<div class="reward" style="max-width:720px;text-align:center;border-color:#4fe3ff">${magicChoiceHtml(p.pendingMagic, true)}</div>` : '';
+    if (!p.pendingChoice) return magic;
+    return magic + `<div class="reward" style="max-width:720px;text-align:center"><div class="rh">${esc(p.pendingChoice.title)}</div><div class="small">Alege una dintre cele două piese — cealaltă rămâne în pradă doar pentru această alegere.</div>${choiceCardsHtml(this.be, p, p.pendingChoice)}</div>`;
   }
 
   private showEnd(w: World) {
@@ -557,6 +559,7 @@ export class Hud {
       <div>${autoNext ? '' : `${win && this.cb.onNextExpedition ? '<button class="big" id="b-next">Pornește următoarea expediție</button>' : ''}<button class="big${win && this.cb.onNextExpedition ? ' alt' : ''}" id="b-r">${win ? 'Pornește din nou (R)' : 'Reia expediția (R)'}</button>`}${this.cb.onReturnToHub ? '<button class="big alt" id="b-hub">Întoarce-te în piață</button>' : ''}${this.cb.onOpenRefuge && !this.be ? '<button class="big alt" id="b-refuge">Refugiu</button>' : ''}</div></div>`;
     this.screen.querySelector('#b-hub')?.addEventListener('click', () => this.cb.onReturnToHub?.());
     this.screen.querySelectorAll<HTMLElement>('[data-choice]').forEach(b => b.addEventListener('click', () => { void this.be?.claimChoice(b.dataset.choice!, b.dataset.item!); }));
+    this.screen.querySelectorAll<HTMLElement>('[data-magic]').forEach(b => b.addEventListener('click', () => { void this.be?.claimChoice(b.dataset.magic!, b.dataset.opt!); }));
     this.screen.querySelector('#b-r')?.addEventListener('click', () => this.cb.onRestart());
     this.screen.querySelector('#b-next')?.addEventListener('click', () => this.cb.onNextExpedition?.());
     this.screen.querySelectorAll<HTMLElement>('[data-equip]').forEach(b => b.addEventListener('click', () => { void this.svc?.equip(b.dataset.equip!); }));

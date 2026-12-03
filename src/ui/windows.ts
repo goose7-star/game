@@ -8,7 +8,7 @@ import { SKILL_EFFECTS } from '../sim/types';
 import { esc, newRequestId } from './refuge';
 import {
   DUNGEONS, GEAR_SLOTS, SLOT_NAME, defaultCompare, statLines,
-  type Difficulty, type DungeonId, type ExpeditionRequest, type GearSlot, type UiChoice, type UiItem, type UiProfile, type UiRarity, type WindowsBackend,
+  type Difficulty, type DungeonId, type ExpeditionRequest, type GearSlot, type UiChoice, type UiItem, type UiMagicChoice, type UiPrefs, type UiProfile, type UiRarity, type WindowsBackend,
 } from './windows-types';
 
 export type WindowKind = 'character' | 'smith' | 'runes' | 'gate' | 'reborn';
@@ -158,12 +158,23 @@ export function buildSentences(b: Record<string, number> | undefined): string[] 
   return out;
 }
 
+/** Efectul special al piesei, o singură dată: nu se repetă dacă numele piesei e chiar numele efectului. */
+const fxName = (it: UiItem) => (it.effect && GEAR_EFFECTS[it.effect].name !== it.name ? GEAR_EFFECTS[it.effect].name : '');
+
+/** Cardul alegerii magice (măiestrie / evoluție). Butoanele au data-magic și data-opt. */
+export function magicChoiceHtml(c: UiMagicChoice | null | undefined, bare = false): string {
+  if (!c) return '';
+  if (bare) return `<div class="rh">${esc(c.title)}</div><div class="small">Alege una; revendicarea e definitivă.</div><div class="chcards">${c.options.map(o => `<button class="chcard" style="width:260px" data-magic="${esc(c.id)}" data-opt="${esc(o.id)}"><div class="t" style="color:#9ff4ff">${esc(o.label)}</div><div class="d">${esc(o.desc)}</div></button>`).join('')}</div>`;
+  return `<div class="sec" style="border-color:#4fe3ff"><h3 style="color:#4fe3ff;border-color:#1d3a44">${esc(c.title)}</h3><div class="small">Alege una; revendicarea e definitivă.</div>
+    <div style="display:flex;flex-direction:column;gap:6px;margin-top:6px">${c.options.map(o => `<button class="chcard" style="width:auto" data-magic="${esc(c.id)}" data-opt="${esc(o.id)}"><div class="t" style="color:#9ff4ff">${esc(o.label)}</div><div class="d">${esc(o.desc)}</div></button>`).join('')}</div></div>`;
+}
+
 const pieceHtml = (it: UiItem, p: UiProfile, title: string, cls = '') => {
   const off = it.levelReq > p.level;
   return `<div class="piece ${cls}" style="border-left-color:${cls ? '' : RCOL[it.rarity]}"><div class="t">${title}</div>
     <div style="color:${RCOL[it.rarity]}">${esc(it.name)} <span class="tiny">(${it.rarity})</span></div>
     ${statLines(it).map(l => `<div>${esc(l)}</div>`).join('')}
-    ${it.effect ? `<div style="color:#9ff4ff">${esc(GEAR_EFFECTS[it.effect].name)}</div>` : ''}
+    ${fxName(it) ? `<div style="color:#9ff4ff">${esc(fxName(it))}</div>` : ''}
     ${!it.effect && !statLines(it).length ? `<div class="small">${esc(it.desc)}</div>` : ''}
     ${off ? `<div class="warnt">inactiv până la nivelul ${it.levelReq} (ești la ${p.level})</div>` : it.levelReq > 1 ? `<div class="tiny">cere nivelul ${it.levelReq}</div>` : ''}</div>`;
 };
@@ -329,7 +340,7 @@ export class Windows {
     return sorted.map(it => {
       const eq = p.equipped[it.slot] === it.id, off = it.levelReq > p.level;
       return `<button class="itm${eq ? ' eq' : ''}${off ? ' off' : ''}${this.sel?.src === 'inv' && this.sel.id === it.id ? ' sel' : ''}" data-${dataKey}="${esc(it.id)}" style="border-left-color:${RCOL[it.rarity]}">
-        ${slotIcon(it.slot, RCOL[it.rarity])}<span class="l"><span style="color:${RCOL[it.rarity]}">${esc(it.name)}</span> <span class="tiny">${esc(statLines(it).concat(it.effect ? [GEAR_EFFECTS[it.effect].name] : []).join(' · ') || it.desc)}</span>${off ? ` <span class="warnt">inactiv până la nivelul ${it.levelReq}</span>` : ''}</span>
+        ${slotIcon(it.slot, RCOL[it.rarity])}<span class="l"><span style="color:${RCOL[it.rarity]}">${esc(it.name)}</span> <span class="tiny">${esc(statLines(it).concat(fxName(it) ? [fxName(it)] : []).join(' · ') || it.desc)}</span>${off ? ` <span class="warnt">inactiv până la nivelul ${it.levelReq}</span>` : ''}</span>
         ${eq ? '<span class="eq">purtat</span>' : ''}${this.cur === 'smith' && !eq ? `<span class="pr">${this.be.sellPrice(it)} b</span>` : ''}</button>`;
     }).join('');
   }
@@ -361,7 +372,7 @@ export class Windows {
       const off = it.levelReq > p.level;
       return `<button class="slot full${this.sel?.id === it.id ? ' sel' : ''}" data-inv="${esc(it.id)}" style="border-left-color:${RCOL[it.rarity]}"><div class="sn">${slotIcon(s, RCOL[it.rarity])}${SLOT_NAME[s]}</div>
         <div class="nm" style="color:${RCOL[it.rarity]}">${esc(it.name)}</div><div class="tiny">${esc(statLines(it).join(' · ') || it.desc)}</div>
-        ${it.effect ? `<div class="tiny" style="color:#9ff4ff">${esc(GEAR_EFFECTS[it.effect].name)}</div>` : ''}${off ? `<div class="off">inactiv până la nivelul ${it.levelReq}</div>` : ''}</button>`;
+        ${fxName(it) ? `<div class="tiny" style="color:#9ff4ff">${esc(fxName(it))}</div>` : ''}${off ? `<div class="off">inactiv până la nivelul ${it.levelReq}</div>` : ''}</button>`;
     };
     const f = this.findItem(p);
     const detail = f ? `<div class="sec"><h3>Comparare</h3>${compareBlock(this.be, p, f.it)}${this.itemActions(p, f.it, 'inv', undefined, true)}</div>`
@@ -371,7 +382,7 @@ export class Windows {
         <div class="sec"><div class="kv"><span>Nivel</span><b>${p.level}</b></div>${bar(maxed ? 1 : p.xp / p.xpNext)}<div class="tiny">${maxed ? 'Nivel maxim' : `${p.xp} / ${p.xpNext} XP`}</div>
         <div class="kv"><span>Bronz</span><b>${p.bronze}</b></div></div></div>
       <div class="col"><div class="sec" style="flex:1;overflow:auto"><h3>Inventar (${p.inventory.length})</h3><div style="display:flex;flex-direction:column;gap:4px">${this.invRows(p)}</div></div></div>
-      <div class="col">${detail}</div>`;
+      <div class="col">${magicChoiceHtml(p.pendingMagic)}${detail}</div>`;
   }
 
   private smith(p: UiProfile): string {
@@ -400,7 +411,7 @@ export class Windows {
     const [t1, t2] = m.thresholds, mx = t2;
     const next = m.points < t1 ? 0 : m.points < t2 ? 1 : -1;
     const evos = SKILL_EFFECTS[sk].map((eid, i) => {
-      const thr = m.thresholds[i], ok = un && m.points >= thr, act = p.evolutions[sk] === eid;
+      const thr = m.thresholds[i], ok = un && (m.points >= thr || !!p.evolutionsUnlocked?.[sk]?.includes(eid)), act = p.evolutions[sk] === eid;
       return `<div class="evo${act ? ' act' : ''}${ok ? '' : ' lock'}"><div class="t">${esc(effName(eid))} ${act ? '<span class="chip" style="color:#4fe3ff;border-color:#4fe3ff">activă</span>' : ok ? '<span class="chip" style="color:#6dff8a;border-color:#6dff8a">deblocată</span>' : `<span class="chip" style="color:#ff9a5a;border-color:#ff9a5a">blocată</span>`}</div>
         <div class="small" style="color:#cdbfa8;margin-top:3px">${esc(EFFECTS[eid].desc)}</div>
         ${ok ? '' : `<div class="warnt" style="margin-top:3px">${un ? `Cere măiestrie ${thr} (ai ${m.points}).` : 'Deblochează întâi magia.'}</div>`}
@@ -424,7 +435,7 @@ export class Windows {
     const right = `<div class="col"><div class="sec"><h3>Efecte active</h3><div style="display:flex;flex-direction:column;gap:6px">${eff.length ? eff.map(x => `<div class="eff"><div>${chips(x.sources)}<b style="color:#fff1d6;font-weight:normal">${esc(effName(x.id))}</b></div>
         <div class="small">${esc(effDesc(x.id))}</div>${x.sources.length > 1 && !x.sources.includes('echipament') ? '<div class="tiny">Aceeași rună din două surse se aplică o singură dată.</div>' : ''}</div>`).join('') : '<div class="small">Niciun efect activ. Alege o evoluție sau cucerește o rună permanentă prin reborn.</div>'}</div>
         <div class="tiny" style="margin-top:6px">Surse: ${chips(['atelier', 'altar', 'reborn', 'echipament'])}</div></div>
-      ${comb}<div class="acts"><button class="b cy" data-a="yard">Încearcă în curte</button><button class="b ghost" data-a="close">Gata</button></div></div>`;
+      ${magicChoiceHtml(p.pendingMagic)}${comb}<div class="acts"><button class="b cy" data-a="yard">Încearcă în curte</button><button class="b ghost" data-a="close">Gata</button></div></div>`;
     return `<div class="col"><div class="sec"><h3>Cartea de skilluri</h3><div style="display:flex;flex-direction:column;gap:6px">${list}</div></div><div class="small">Q și E pot ține orice două magii.</div></div>${centre}${right}`;
   }
 
@@ -464,7 +475,17 @@ export class Windows {
           ${pursuitCur ? `<div style="margin-top:6px">${bar(pu.base === pursuitCur.base ? pu.progress / pu.need : 0)}<div class="small">Garantat după ${pu.need} victorii: <b style="color:#ffd27a;font-weight:normal">${pu.base === pursuitCur.base ? pu.progress : 0}/${pu.need} victorii</b></div></div>` : '<div class="small" style="margin-top:6px">Alege un obiect: după un număr fix de victorii e garantat.</div>'}</div>
         <div class="sec"><h3>Expediții la rând</h3><div style="display:flex;gap:10px;align-items:center"><select data-count>${Array.from({ length: 10 }, (_, i) => `<option value="${i + 1}"${g.count === i + 1 ? ' selected' : ''}>${i + 1}</option>`).join('')}</select>
           <span class="small">${auto ? `Mod <b style="color:#9ff4ff;font-weight:normal">Auto-dungeon</b>: eroul joacă singur ${g.count} expediții; poți prelua controlul oricând.` : 'O singură expediție, controlată de tine.'}</span></div></div>
+        ${this.prefsHtml(p)}
         <div class="acts"><button class="b go" data-a="go">Pleacă</button></div></div>`;
+  }
+
+  private prefsHtml(p: UiProfile): string {
+    const pr = p.prefs; if (!pr || !this.be.setPrefs) return '';
+    const sel = (k: string, opts: [string, string][], v: string) => `<select data-pref="${k}">${opts.map(([a, l]) => `<option value="${a}"${a === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+    return `<div class="sec"><h3>Automat (Auto-luptă / Auto-dungeon)</h3><div class="small" style="margin-bottom:4px">Cum alege eroul când joacă singur.</div>
+      <div class="kv"><span>Ramificația preferată</span>${sel('branch', [['elite', 'Elită'], ['challenge', 'Provocare']], pr.branch)}</div>
+      <div class="kv"><span>Furtuna</span>${sel('storm', [['groups', 'Prioritizează grupurile'], ['elites', 'Păstrează pentru elite']], pr.storm)}</div>
+      <label class="kv" style="cursor:pointer"><span>Nova: rezervată pentru când e înconjurat</span><input type="checkbox" data-pref="novaReserve" ${pr.novaReserve ? 'checked' : ''}></label></div>`;
   }
 
   // ───────────────────────── Altarul de Reborn ─────────────────────────
@@ -511,11 +532,17 @@ export class Windows {
 
   private onChange(e: Event) {
     const t = e.target as HTMLSelectElement;
+    if (t.dataset.pref && this.be.setPrefs) {
+      const k = t.dataset.pref, v = k === 'novaReserve' ? (t as unknown as HTMLInputElement).checked : t.value;
+      void this.act(() => this.be.setPrefs!({ [k]: v } as Partial<UiPrefs>), 'Preferința a fost salvată.'); return;
+    }
     if ('count' in t.dataset) { this.gate.count = Math.max(1, Math.min(10, Number(t.value) || 1)); this.render(); }
   }
 
   private onClick(e: Event) {
     const t = e.target as HTMLElement;
+    const mg = t.closest<HTMLElement>('[data-magic]');
+    if (mg) { void this.act(() => this.be.claimChoice(mg.dataset.magic!, mg.dataset.opt!), 'Binecuvântarea a fost revendicată.'); return; }
     const inv = t.closest<HTMLElement>('[data-inv]');
     if (inv) { this.sel = { src: 'inv', id: inv.dataset.inv! }; this.sellConfirm = null; this.msg = null; this.render(); return; }
     const shop = t.closest<HTMLElement>('[data-shop]');

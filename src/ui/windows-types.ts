@@ -42,6 +42,11 @@ export interface UiChoice {
   options: [UiItem, UiItem];
 }
 
+/** Alegere magică în așteptare (după provocarea ramificației): +măiestrie sau deblocarea unei evoluții. */
+export interface UiMagicChoice { id: string; title: string; options: { id: string; label: string; desc: string }[] }
+/** Preferințele automatizării expuse în fereastra porții. */
+export interface UiPrefs { branch: 'elite' | 'challenge'; novaReserve: boolean; storm: 'groups' | 'elites' }
+
 export interface UiProfile {
   name: string;
   level: number;
@@ -65,6 +70,11 @@ export interface UiProfile {
   pursuit: UiPursuit;
   /** Alegere 1-din-2 în așteptare (după primul Turnător). */
   pendingChoice?: UiChoice | null;
+  /** Alegerea magică în așteptare (claimChoice(id, optionId)). */
+  pendingMagic?: UiMagicChoice | null;
+  /** Evoluții deblocate prin alegeri (în plus față de pragurile de măiestrie). */
+  evolutionsUnlocked?: Partial<Record<SkillId, EffectId[]>>;
+  prefs?: UiPrefs;
   /** Ultima setare a expediției (pentru preselectare). */
   lastRun?: { dungeon: DungeonId; difficulty: Difficulty; count: number };
 }
@@ -100,6 +110,8 @@ export interface WindowsBackend {
   /** Înregistrează cererea; pornirea efectivă a partidei o face GameScene prin `onStartExpedition`. */
   startExpedition(req: ExpeditionRequest): Promise<UiResult>;
   claimChoice(choiceId: string, itemId: string): Promise<UiResult>;
+  /** Preferințele automatizării (ramificație, rezerva Novei, Furtuna). */
+  setPrefs?(prefs: Partial<UiPrefs>): Promise<UiResult>;
   rebornCheck(): UiRebornInfo | null;
   reborn(rune: EffectId | null, requestId: string): Promise<{ applied: boolean; error?: string }>;
 }

@@ -152,14 +152,14 @@ export default async function flowTests(check: Check) {
     const m = server.matches.get(A.code)!, w = m.world;
     // Contoarele din simulare: A a aprins sulița de 7 ori, B de 2; măiestrie diferită.
     w.player(A.pid)!.build = { spearIgnite: 7, stormCenter: 4 }; w.player(B.pid)!.build = { spearIgnite: 2 };
-    w.player(A.pid)!.masteryGain = { bolt: 70, seal: 30 }; w.player(B.pid)!.masteryGain = { bolt: 10 };
+    w.player(A.pid)!.masteryGain = { bolt: 160, seal: 30 }; w.player(B.pid)!.masteryGain = { bolt: 10 };
     w.emit({ type: 'branchDone', kind: 'elite', pos: { x: 0, y: 0 } });
     w.emit({ type: 'branchDone', kind: 'challenge', pos: { x: 0, y: 0 } });
     run(server, [A, B], 2);
     // Prima victorie nu poate fi „a doua”: dăm întâi o victorie scurtă ca să ieșim din cazul alegerii 1 din 2 pentru acest test.
     A.debug('skipTo', 'victory'); run(server, [A, B], 3); await flush();
     const pA = store.get('ir-A')!, pB = store.get('ir-B')!;
-    check('2 jucători: măiestria fiecăruia separat (A 70 → evoluția 1 deblocată, B 10 → nimic)', pA.mastery.bolt === 70 && pA.evolutionsUnlocked.bolt?.join() === 'chain_bolt' && pB.mastery.bolt === 10 && !(pB.evolutionsUnlocked.bolt ?? []).length);
+    check('2 jucători: măiestria fiecăruia separat (A 160 → evoluția 1 deblocată, B 10 → nimic)', pA.mastery.bolt === 160 && pA.evolutionsUnlocked.bolt?.join() === 'chain_bolt' && pB.mastery.bolt === 10 && !(pB.evolutionsUnlocked.bolt ?? []).length);
     check('Măiestria dă evoluția activă live la următoarea expediție / loadout', pA.evolutions.bolt === 'chain_bolt' && !pB.evolutions.bolt);
     check('Ramificația elită → piesă garantată pentru ambii; provocarea → alegere magică pentru ambii', pA.inventory.some(i => i.id.endsWith(':elite')) && pB.inventory.some(i => i.id.endsWith(':elite')) && pA.choices.some(c => c.kind === 'magic') && pB.choices.some(c => c.kind === 'magic'));
     check('Indicatorii de build individuali pe ecranul final (RewardNotice)', nA[0].reward.indicators.some(s => /sulița de 7 ori/.test(s)) && nA[0].reward.indicators.some(s => /centrul furtunii de 4 ori/.test(s)) && nB[0].reward.indicators.join().includes('2 ori') && !nB[0].reward.indicators.some(s => /furtunii/.test(s)), `${nA[0].reward.indicators.join(' | ')}`);
@@ -169,7 +169,7 @@ export default async function flowTests(check: Check) {
     const oA = await sA.claimChoice(chA.id, 'mastery:bolt'), oA2 = await sA.claimChoice(chA.id, 'mastery:bolt');
     const evo = chB.options.find(o => o.kind === 'evolution')!;
     const oB = await sB.claimChoice(chB.id, evo.id);
-    check('Alegerea magică: măiestrie +50 (idempotent) pentru A; evoluție deblocată pentru B', oA.applied && !oA2.applied && sA.profile!.mastery.bolt === 120 && oB.applied && sB.profile!.evolutionsUnlocked[evo.skill!]!.includes(evo.effect!));
+    check('Alegerea magică: măiestrie +50 (idempotent) pentru A; evoluție deblocată pentru B', oA.applied && !oA2.applied && sA.profile!.mastery.bolt === 210 && oB.applied && sB.profile!.evolutionsUnlocked[evo.skill!]!.includes(evo.effect!));
     // Loadout/HUD per jucător în expediția următoare.
     await sA.setSkills({ q: 'nova', e: 'seal' });
     A.restart(); run(server, [A, B], 3);

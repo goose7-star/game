@@ -21,7 +21,7 @@ export * from './content';
 
 export const PROGRESSION = {
   /** Nivelul minim pentru reborn (configurabil). */
-  rebornLevel: 5,
+  rebornLevel: 8,
   /** Câte trepte de reborn are prototipul. */
   maxRebirths: 2,
   /** XP pentru următorul nivel: base + step × (nivel − 1). */
@@ -31,7 +31,7 @@ export const PROGRESSION = {
   xpVictory: 140,
   xpPerKill: 4,
   /** Mod de test: multiplicator de XP (activ cu ?xp=fast sau setarea din refugiu). */
-  fastXpMul: 12,
+  fastXpMul: 24,
   maxLevel: 30,
   /** Bronz: victorie / înfrângere + per inamic; veteranii primesc ×1,5. */
   bronzeVictory: 45,
@@ -238,7 +238,7 @@ export const hasPlayed = (p: Pick<Profile, 'stats' | 'totalBossWins'>) => p.stat
 
 // ───────────────────────────── măiestrie și evoluții ─────────────────────────────
 
-/** Evoluțiile deblocate de măiestrie: la 60 prima (din carte), la 160 a doua. Deblocarea e automată, în ordinea din carte. */
+/** Evoluțiile deblocate de măiestrie: la 150 prima (din carte), la 400 a doua. Deblocarea e automată, în ordinea din carte. */
 export function syncEvolutions(p: Profile): EffectId[] {
   const gained: EffectId[] = [];
   for (const skill of SKILLS) {
@@ -259,7 +259,7 @@ export function masteryInfo(p: Profile, skill: SkillId) {
   const m = p.mastery[skill] ?? 0;
   const unlocked = p.evolutionsUnlocked[skill] ?? [];
   const next = MASTERY_THRESHOLDS.find(t => m < t) ?? null;
-  return { mastery: m, next, unlocked, nextEffect: next === null ? null : SKILL_EFFECTS[skill][MASTERY_THRESHOLDS.indexOf(next as 60 | 160)] ?? null, name: SKILL_LABEL[skill] };
+  return { mastery: m, next, unlocked, nextEffect: next === null ? null : SKILL_EFFECTS[skill][MASTERY_THRESHOLDS.indexOf(next as (typeof MASTERY_THRESHOLDS)[number])] ?? null, name: SKILL_LABEL[skill] };
 }
 
 // ───────────────────────────── pradă ─────────────────────────────
@@ -323,6 +323,28 @@ function lootItem(profile: Profile, baseId: string, rarity: Rarity, id: string):
 }
 
 function pickFrom(table: string[], key: string) { return table[Math.floor(hash01(key) * table.length) % table.length]; }
+
+/**
+ * Alege o bază din tabel evitând repetiția fără câștig: întâi piese pe care jucătorul NU le are încă,
+ * apoi pe cele pe care le are doar la raritate mai mică; abia la final orice bază (determinist din cheie).
+ */
+function pickFresh(profile: Profile, table: string[], key: string): string {
+  const owned = new Set(profile.inventory.map(i => i.base));
+  const fresh = table.filter(b => !owned.has(b));
+  if (fresh.length) return pickFrom(fresh, key);
+  const best = new Map<string, number>();
+  const rank = { comun: 0, rar: 1, legendar: 2 } as Record<string, number>;
+  for (const i of profile.inventory) best.set(i.base, Math.max(best.get(i.base) ?? 0, rank[i.rarity] ?? 0));
+  const upgradable = table.filter(b => (best.get(b) ?? 0) < 2);
+  return pickFrom(upgradable.length ? upgradable : table, key);
+}
+
+/** Raritatea nu scade sub ce are deja jucătorul pe acea bază (o dublură e măcar o îmbunătățire). */
+function rarityAtLeastOwned(profile: Profile, base: string, r: Rarity): Rarity {
+  const rank: Rarity[] = ['comun', 'rar', 'legendar'];
+  const have = profile.inventory.filter(i => i.base === base).reduce((m, i) => Math.max(m, rank.indexOf(i.rarity)), -1);
+  return have >= 0 && rank.indexOf(r) <= have ? rank[Math.min(2, have + 1)] : r;
+}
 function rollRarity(key: string, minRar = false): Rarity {
   const r = hash01(key);
   const base: Rarity = r < 0.1 ? 'legendar' : r < 0.42 ? 'rar' : 'comun';
@@ -392,13 +414,13 @@ export function buildReward(rewardId: string, profile: Profile, runOrKills: RunS
       // Pradă obișnuită din tabelul dungeonului (în Criptă, prima victorie dă garantat piesa ei specială).
       const table = info.table;
       const key = rewardId + ':drop';
-      const base = firstWinHere && info.firstWinBase ? info.firstWinBase : pickFrom(table, key);
-      items.push(lootItem(profile, base, rollRarity(key + ':rar', veteran), rewardId + ':0'));
+      const base = firstWinHere && info.firstWinBase ? info.firstWinBase : pickFresh(profile, table, key);
+      items.push(lootItem(profile, base, rarityAtLeastOwned(profile, base, rollRarity(key + ':rar', veteran)), rewardId + ':0'));
     }
   }
   if (run.branchDone.includes('elite')) {
     // Ramificația elită: o piesă de echipament garantată (cel puțin rară).
-    items.push(lootItem(profile, pickFrom(info.table, rewardId + ':elite'), rollRarity(rewardId + ':elite:rar', true), rewardId + ':elite'));
+    { const eb = pickFresh(profile, info.table, rewardId + ':elite'); items.push(lootItem(profile, eb, rarityAtLeastOwned(profile, eb, rollRarity(rewardId + ':elite:rar', true)), rewardId + ':elite')); }
   }
   // Obiectul urmărit: fiecare victorie în dungeonul lui fără piesa țintă adaugă progres; garantată după PITY_N.
   let pursuit: Reward['pursuit'];

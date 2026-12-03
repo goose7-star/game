@@ -169,17 +169,17 @@ const run = (o: Partial<RunSummary> = {}): RunSummary => ({ ...defaultRun(10, tr
 // ───────── măiestrie → evoluție ─────────
 {
   let p = newProfile('ms-1', 'M');
-  check('Fără măiestrie: nicio evoluție deblocată', Object.keys(p.evolutionsUnlocked).length === 0 && masteryInfo(p, 'bolt').next === 60);
-  p = applyReward(p, buildReward('M:0:ms-1', p, run({ mastery: { bolt: 59, seal: 20 } }))).profile;
-  check('59 măiestrie: încă nicio evoluție', (p.evolutionsUnlocked.bolt ?? []).length === 0 && p.mastery.bolt === 59);
+  check('Fără măiestrie: nicio evoluție deblocată', Object.keys(p.evolutionsUnlocked).length === 0 && masteryInfo(p, 'bolt').next === 150);
+  p = applyReward(p, buildReward('M:0:ms-1', p, run({ mastery: { bolt: 149, seal: 20 } }))).profile;
+  check('149 măiestrie: încă nicio evoluție', (p.evolutionsUnlocked.bolt ?? []).length === 0 && p.mastery.bolt === 149);
   const a1 = applyReward(p, buildReward('M:1:ms-1', p, run({ mastery: { bolt: 1 } })));
   p = a1.profile;
-  check('60 măiestrie: prima evoluție (Fulger în lanț) deblocată automat și activă', p.evolutionsUnlocked.bolt?.join() === 'chain_bolt' && p.evolutions.bolt === 'chain_bolt' && a1.newEvolutions.includes('chain_bolt'));
+  check('150 măiestrie: prima evoluție (Fulger în lanț) deblocată automat și activă', p.evolutionsUnlocked.bolt?.join() === 'chain_bolt' && p.evolutions.bolt === 'chain_bolt' && a1.newEvolutions.includes('chain_bolt'));
   check('Evoluția activă ajunge în loadout (live)', loadoutOf(p).evolutions?.bolt === 'chain_bolt');
-  check('setEvolution: evoluția a doua e refuzată până la 160', !!setEvolution(p, 'bolt', 'overcharge').error);
-  const a2 = applyReward(p, buildReward('M:2:ms-1', p, run({ mastery: { bolt: 100 } })));
+  check('setEvolution: evoluția a doua e refuzată până la 400', !!setEvolution(p, 'bolt', 'overcharge').error);
+  const a2 = applyReward(p, buildReward('M:2:ms-1', p, run({ mastery: { bolt: 250 } })));
   p = a2.profile;
-  check('160 măiestrie: a doua evoluție (Suprasarcină) deblocată; o poți activa', p.evolutionsUnlocked.bolt?.join() === 'chain_bolt,overcharge' && setEvolution(p, 'bolt', 'overcharge').applied);
+  check('400 măiestrie: a doua evoluție (Suprasarcină) deblocată; o poți activa', p.evolutionsUnlocked.bolt?.join() === 'chain_bolt,overcharge' && setEvolution(p, 'bolt', 'overcharge').applied);
   p = setEvolution(p, 'bolt', 'overcharge').profile;
   check('Doar evoluțiile magiei: efectul altei magii e refuzat', !!setEvolution(p, 'bolt', 'explosive_seal').error);
   check('Magie nedescoperită nu primește măiestrie (Furtuna)', (applyReward(p, buildReward('M:3:ms-1', p, run({ mastery: { storm: 80 } }))).profile.mastery.storm ?? 0) === 0);
@@ -195,7 +195,7 @@ const run = (o: Partial<RunSummary> = {}): RunSummary => ({ ...defaultRun(10, tr
 // ───────── reborn păstrează magii și măiestrie, combinații în preview ─────────
 {
   let p = newProfile('rb-1', 'R'); p.fastXp = true;
-  p = applyReward(p, buildReward('R:0:rb-1', p, run({ mastery: { bolt: 170, seal: 40 } }))).profile;
+  p = applyReward(p, buildReward('R:0:rb-1', p, run({ mastery: { bolt: 400, seal: 40 } }))).profile;
   p = applyReward(p, buildReward('R:1:rb-1', p, run({ mastery: { bolt: 5 } }))).profile;
   p = setEvolution(p, 'bolt', 'overcharge').profile;
   const eq = makeItem('iron_helm', 'comun', 'h1'); p.inventory.push(eq); p = equip(p, eq.id);
@@ -221,7 +221,7 @@ const run = (o: Partial<RunSummary> = {}): RunSummary => ({ ...defaultRun(10, tr
 // ───────── rezumatul trimis gazdei (profil la client) ─────────
 {
   let p = newProfile('sm-1', 'S');
-  p = applyReward(p, buildReward('S:0:sm-1', p, run({ mastery: { bolt: 70 } }))).profile;
+  p = applyReward(p, buildReward('S:0:sm-1', p, run({ mastery: { bolt: 160 } }))).profile;
   const it = makeItem('rod_spear', 'rar', 'rs'); p.inventory.push(it); p = equip(p, it.id); p.level = 6;
   const s = sanitizeSummary(JSON.parse(JSON.stringify(summaryOf(p))))!;
   const lo = loadoutFromSummary(s);
@@ -235,7 +235,7 @@ const run = (o: Partial<RunSummary> = {}): RunSummary => ({ ...defaultRun(10, tr
   let svc = new ClientProfileService(backend);
   await svc.load('ps-1', 'Persist');
   // O victorie cu măiestrie (prin recompensa serverului), apoi configurarea în atelier.
-  svc.ingest({ t: 'reward', id: 'ABCDE:0:ps-1', kills: 12, victory: true, run: run({ mastery: { bolt: 65, seal: 10 }, skills: ['bolt', 'seal', 'storm'] }) });
+  svc.ingest({ t: 'reward', id: 'ABCDE:0:ps-1', kills: 12, victory: true, run: run({ mastery: { bolt: 155, seal: 10 }, skills: ['bolt', 'seal', 'storm'] }) });
   await new Promise(r => setTimeout(r, 10));
   const o1 = await svc.setSkills({ q: 'storm', e: 'seal' });
   const o2 = await svc.setEvolution('bolt', 'chain_bolt');
@@ -244,7 +244,7 @@ const run = (o: Partial<RunSummary> = {}): RunSummary => ({ ...defaultRun(10, tr
   svc = new ClientProfileService(backend);
   const p = await svc.load('ps-1', 'Persist');
   check('Redeschidere: deblocările rămân (Nova, Cripta, Veteran, ramificația, Furtuna descoperită)', p.unlocks.nova && p.unlocks.crypt && p.unlocks.veteran.foundry && p.unlocks.branch.foundry && p.unlockedSkills.includes('storm'));
-  check('Redeschidere: configurația (Q/E, evoluție activă, măiestrie, obiect urmărit) se reîncarcă', p.skills.q === 'storm' && p.skills.e === 'seal' && p.evolutions.bolt === 'chain_bolt' && p.mastery.bolt === 65 && p.pursuit?.base === 'hook_spear');
+  check('Redeschidere: configurația (Q/E, evoluție activă, măiestrie, obiect urmărit) se reîncarcă', p.skills.q === 'storm' && p.skills.e === 'seal' && p.evolutions.bolt === 'chain_bolt' && p.mastery.bolt === 155 && p.pursuit?.base === 'hook_spear');
   const sell0 = await svc.sell('nu-exista');
   check('Serviciul întoarce refuzul (fără excepție)', !sell0.applied && !!sell0.error);
   const ex = await svc.startExpedition('crypt', 'normal');
