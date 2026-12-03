@@ -380,7 +380,11 @@ export class Windows {
     const maxed = p.xpNext <= 0;
     return `<div class="col"><div class="sec"><h3>Sloturi</h3><div class="slots">${GEAR_SLOTS.map(slotBtn).join('')}</div></div>
         <div class="sec"><div class="kv"><span>Nivel</span><b>${p.level}</b></div>${bar(maxed ? 1 : p.xp / p.xpNext)}<div class="tiny">${maxed ? 'Nivel maxim' : `${p.xp} / ${p.xpNext} XP`}</div>
-        <div class="kv"><span>Bronz</span><b>${p.bronze}</b></div></div></div>
+        <div class="kv"><span>Bronz</span><b>${p.bronze}</b></div></div>
+        <div class="sec"><h3>Magii (Q / E)</h3><div class="tiny" style="margin-bottom:4px">Poți schimba magiile oricând, inclusiv în expediție — o magie descoperită acum se echipează pe loc.</div>
+        ${p.unlockedSkills.map(sk => `<div class="kv"><span>${esc(SKILLS[sk].name)}</span><span>
+          <button class="b${p.skills.q === sk ? '' : ' cy'}" data-a="slot" data-slot="q" data-skill="${sk}"${p.skills.q === sk ? ' disabled' : ''}>Q</button>
+          <button class="b${p.skills.e === sk ? '' : ' cy'}" data-a="slot" data-slot="e" data-skill="${sk}"${p.skills.e === sk ? ' disabled' : ''}>E</button></span></div>`).join('')}</div></div>
       <div class="col"><div class="sec" style="flex:1;overflow:auto"><h3>Inventar (${p.inventory.length})</h3><div style="display:flex;flex-direction:column;gap:4px">${this.invRows(p)}</div></div></div>
       <div class="col">${magicChoiceHtml(p.pendingMagic)}${detail}</div>`;
   }
