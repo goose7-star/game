@@ -58,16 +58,15 @@ export const DIFFICULTY_INFO: Record<Difficulty, DifficultyInfo> = {
 
 /** Etichetele indicatorilor de build (cheile p.build din simulare) → propoziția de pe ecranul final. `{n}` = contorul. */
 export const BUILD_LABELS: Record<string, string> = {
-  ember_return: 'Ai aprins sulița de {n} ori',
-  spear_ignited: 'Ai aprins sulița de {n} ori',
-  storm_center: 'Ai activat centrul furtunii de {n} ori',
-  storm_cast: 'Ai chemat Furtuna de {n} ori',
-  charged_return: 'Ai pregătit un Fulger încărcat de {n} ori',
-  binding_pull: 'Ai declanșat legătura sigiliului de {n} ori',
-  bolt_chain: 'Fulgerul a sărit între inamici de {n} ori',
-  seal_explode: 'Ai detonat Sigiliul de {n} ori',
-  nova_freeze: 'Ai înghețat grupuri cu Nova de {n} ori',
-  hook_pull: 'Ai tras inamici cu Cârligul de {n} ori',
+  // Cheile reale din simulare (w.countBuild — Riven).
+  spearIgnite: 'Ai aprins sulița de {n} ori',
+  stormCenter: 'Ai activat centrul furtunii de {n} ori',
+  overchargeBurst: 'Ai descărcat Suprasarcina de {n} ori',
+  frozen: 'Ai înghețat {n} inamici cu Nova',
+  primedBolt: 'Ai pregătit un Fulger încărcat de {n} ori',
+  bindingPulse: 'Ai declanșat legătura sigiliului de {n} ori',
+  hearthExtend: 'Ai hrănit Vatra vie de {n} ori',
+  returnHits: 'Ai lovit cu returul suliței de {n} ori',
 };
 
 export const SKILL_LABEL: Record<SkillId, string> = { bolt: 'Fulger', seal: 'Sigiliu de jar', nova: 'Nova de gheață', storm: 'Furtuna celor Trei Fulgere' };

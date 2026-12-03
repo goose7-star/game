@@ -247,6 +247,9 @@ export class Renderer {
           if (e.kind === 'relic') {
             this.ring(e.pos, 8, 120, 0.5, PAL.relic, 6, 4); this.sparks(e.pos, 30, PAL.relic, 40, 360);
             this.floatText(e.pos, 'Obiect ridicat', '#ffd27a', 18, 1.5, 70);
+          } else if ((e.kind as string) === 'gear') {
+            this.ring(e.pos, 8, 110, 0.5, 0x9ff4ff, 5, 4); this.sparks(e.pos, 26, 0xcdf8ff, 36, 320);
+            this.floatText(e.pos, 'Echipament nou — apasă C', '#cdf8ff', 17, 1.8, 70);
           } else {
             this.ring(e.pos, 6, 46, 0.35, PAL.heal, 3, 4); this.sparks(e.pos, 20, 0xff9a9a, 12, 180);
             this.floatText(e.pos, '+viață', '#ff9a9a', 15, 1.4, 50);
@@ -1044,6 +1047,16 @@ export class Renderer {
       a.fillStyle(PAL.relic, 1); a.fillTriangle(s.x, y - 17, s.x - wd, y, s.x, y + 17);
       a.fillStyle(0xfff3c8, 1); a.fillTriangle(s.x, y - 17, s.x + wd, y, s.x, y + 17);
       if (Math.random() < 0.5) this.particles.push(this.mkP({ x: pos.x + (Math.random() - 0.5) * 30, y: pos.y + (Math.random() - 0.5) * 30 }, 4, 0, 0, 70 + Math.random() * 70, 1.1, PAL.relic, 2.6, 'mote', -20));
+    } else if (kind === 'gear') {
+      // Piesă de echipament: rază rece de lumină + o suliță care se rotește încet (pradă personală).
+      const flick = 0.85 + 0.15 * Math.sin(this.time * 5 + id);
+      for (let i = 0; i < 4; i++) { const wd = 40 - i * 9; gl.fillStyle(0x9ff4ff, 0.05 * flick); gl.fillRect(s.x - wd / 2, s.y - 420, wd, 420); }
+      gl.fillStyle(0x9ff4ff, 0.22); gl.fillEllipse(s.x, s.y, 96, 48);
+      g.lineStyle(2, 0xcdf8ff, 0.85); g.strokeEllipse(s.x, s.y, 48 + Math.sin(this.time * 4) * 5, 24);
+      const y = s.y - 26 + bob, ang = this.time * 1.6 + id, dx = Math.cos(ang) * 20, dy = Math.sin(ang) * 7;
+      a.lineStyle(6, 0x000000, 1); a.lineBetween(s.x - dx, y - dy + 8, s.x + dx, y + dy - 8);
+      a.lineStyle(3, 0xd9c49a, 1); a.lineBetween(s.x - dx, y - dy + 8, s.x + dx, y + dy - 8);
+      a.fillStyle(0xeafcff, 1); a.fillCircle(s.x + dx, y + dy - 8, 4);
     } else {
       g.fillStyle(0x000000, 0.4); g.fillEllipse(s.x, s.y, 16, 8);
       gl.fillStyle(PAL.heal, 0.3); gl.fillCircle(s.x, s.y - 14 + bob, 14);

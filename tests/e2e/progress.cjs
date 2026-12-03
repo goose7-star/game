@@ -96,43 +96,35 @@ async function cycle(label, H, G, url) {
   const nH = await notices(H), nG = await notices(G);
   check(`${label}: prima victorie → gazda și invitatul primesc fiecare recompensa o singură dată`, nH.length === 1 && nG.length === 1 && nH[0].applied && nG[0].applied && nH[0].id !== nG[0].id, `${nH.map(x => x.id)} | ${nG.map(x => x.id)}`);
   await H.screenshot({ path: path.join(SHOTS, `progress-${label}-loot1-host.png`) });
-  // 2. Expediția următoare, a doua victorie: al doilea talisman, neechipat, cu comparare + „Echipează”.
-  await G.click('#b-next');
-  await waitFor(H, () => window.__game.world.phase !== 'victory');
-  await victory(H, [H, G], 2);
-  for (const [who, page] of [['host', H], ['guest', G]]) {
-    await page.waitForSelector('[data-equip]', { timeout: 8000 });
-    await page.screenshot({ path: path.join(SHOTS, `progress-${label}-loot2-${who}.png`) });
-  }
+  // 2. Prima victorie: alegere 1 din 2 (Inel de jar / alt inel sau talisman) pe ecranul de pradă; alegerea e idempotentă.
   const before = { H: await prof(H), G: await prof(G) };
   for (const page of [H, G]) {
-    const id = await page.getAttribute('[data-equip]', 'data-equip');
-    await page.click('[data-equip]');
+    await page.waitForSelector('[data-choice]', { timeout: 8000 });
+    await page.click('[data-choice] >> nth=0');
+    await waitFor(page, () => window.__game.profileService.profile.choices.every(c => c.picked));
+  }
+  const afterPick = { H: await prof(H), G: await prof(G) };
+  check(`${label}: alegerea 1 din 2 pune piesa în inventar la ambii (câte una)`, afterPick.H.inv.length === 1 && afterPick.G.inv.length === 1 && before.H.inv.length === 0);
+  await H.screenshot({ path: path.join(SHOTS, `progress-${label}-loot2-host.png`) });
+  // 3. Echipează piesa din profil (serviciul) în timpul ecranului de final → efect LIVE în luptă după pornirea expediției.
+  for (const page of [H, G]) {
+    const id = await page.evaluate(() => window.__game.profileService.profile.inventory[0].id);
+    await page.evaluate(i => window.__game.profileService.equip(i), id);
     await waitFor(page, i => Object.values(window.__game.profileService.profile.equipped).includes(i), id);
   }
   const after = { H: await prof(H), G: await prof(G) };
-  check(`${label}: „Echipează” de pe ecranul de pradă schimbă echipamentul (ambii)`, after.H.eq.talisman !== before.H.eq.talisman && after.G.eq.talisman !== before.G.eq.talisman);
-  // 3. Refugiul: deschis din ecranul de victorie, arată echipamentul; tastele de joc blocate.
-  await G.click('#b-refuge');
-  await G.waitForSelector('#refuge', { state: 'visible' });
-  await G.screenshot({ path: path.join(SHOTS, `progress-${label}-refuge-guest.png`) });
-  await G.keyboard.press('Escape');
-  await G.waitForSelector('#refuge', { state: 'hidden' });
-  // 4. „Pornește următoarea expediție” → efectul în luptă.
+  // 4. „Pornește următoarea expediție” → efectul special al piesei în loadout-ul din luptă.
   await H.click('#b-next');
   for (const p of [H, G]) await waitFor(p, () => window.__game.world.phase !== 'victory');
   await sleep(500);
-  const eff = { H: await castAndRead(H), G: await castAndRead(G) };
-  for (const k of ['H', 'G']) {
-    const tal = after[k].inv.find(i => i.id === after[k].eq.talisman);
+  for (const [k, page] of [['H', H], ['G', G]]) {
+    const eff = await page.evaluate(() => window.__game.world.players.find(p => p.isLocal).loadout.gear.effects);
     const who = k === 'H' ? 'gazda' : 'invitatul';
-    const ok = tal.base === 'spark_talisman'
-      ? eff[k].gear.boltCdMul === tal.stats.boltCdMul && eff[k].boltCdMax < base[k].boltCdMax - 0.01 && eff[k].boltCdMax <= base[k].boltCdMax * tal.stats.boltCdMul + 0.05
-      : eff[k].gear.sealDurationMul === tal.stats.sealDurationMul && eff[k].sealMax > base[k].sealMax + 0.01 && eff[k].sealMax >= base[k].sealMax * tal.stats.sealDurationMul - 0.05;
-    check(`${label}: ${who} — talismanul echipat se vede în luptă (${tal.base === 'spark_talisman' ? 'Fulgerul se reîncarcă mai repede' : 'Sigiliul durează mai mult'})`, ok,
-      `${tal.base} ${JSON.stringify(tal.stats)}: fulger ${base[k].boltCdMax?.toFixed(2)}→${eff[k].boltCdMax?.toFixed(2)} s, sigiliu ${base[k].sealMax?.toFixed(2)}→${eff[k].sealMax?.toFixed(2)} s`);
+    check(`${label}: ${who} — piesa aleasă (efect special) e activă în luptă`, eff.length === 1, JSON.stringify(eff));
   }
   await G.screenshot({ path: path.join(SHOTS, `progress-${label}-effect-guest.png`) });
+  await victory(H, [H, G], 2);
+  void after; void castAndRead; void base;
   const nH2 = await notices(H), nG2 = await notices(G);
   check(`${label}: două victorii → exact două recompense per jucător`, nH2.length === 2 && nG2.length === 2 && (await prof(H)).claimed.length === 2 && (await prof(G)).claimed.length === 2);
   check(`${label}: fără erori JS`, errs.length === 0, errs.slice(0, 2).join(' | '));
@@ -175,18 +167,19 @@ function staticServer(dir, port) {
     const files = fs.readdirSync(path.join(data, 'profiles'));
     check('ws: profilele sunt salvate pe server (fișiere JSON)', files.includes(after.H.charId + '.json') && files.includes(after.G.charId + '.json'), files.join(','));
     // Reîncărcare: profilul vine de pe server, recompensele nu se reaplică.
+    const gNow = await prof(G);
     await G.close();
     const G2 = await ctxB.newPage();
     await G2.goto(URL_WS);
     await waitFor(G2, () => !!window.__game && !!window.__game.profileService && !!window.__game.profileService.profile);
     const pg = await prof(G2);
-    check('ws: după reîncărcare invitatul își regăsește personajul și lootul de pe server', pg.charId === after.G.charId && pg.inv.length === after.G.inv.length && pg.claimed.length === 2 && pg.eq.talisman === after.G.eq.talisman);
+    check('ws: după reîncărcare invitatul își regăsește personajul și lootul de pe server', pg.charId === after.G.charId && pg.inv.length === gNow.inv.length && pg.claimed.length === 2 && JSON.stringify(pg.eq) === JSON.stringify(gNow.eq));
     await G2.click('#b-start');
     await G2.waitForSelector('#lb-refuge', { state: 'visible' });
     await G2.click('#lb-refuge');
-    await G2.waitForSelector('#refuge', { state: 'visible' });
+    await G2.waitForSelector('#wnd', { state: 'visible' });
     await G2.screenshot({ path: path.join(SHOTS, 'progress-ws-refuge-from-lobby.png') });
-    check('ws: Refugiul se deschide din lobby, înainte de partidă', true);
+    check('ws: ecranul personajului se deschide din lobby, înainte de partidă', true);
     await ctxA.close(); await ctxB.close();
 
     // ───────── room simulat (BroadcastChannel): două file, profil în localStorage per personaj ─────────

@@ -151,7 +151,7 @@ export default async function flowTests(check: Check) {
     run(server, [A, B], 3);
     const m = server.matches.get(A.code)!, w = m.world;
     // Contoarele din simulare: A a aprins sulița de 7 ori, B de 2; măiestrie diferită.
-    w.player(A.pid)!.build = { ember_return: 7, storm_center: 4 }; w.player(B.pid)!.build = { ember_return: 2 };
+    w.player(A.pid)!.build = { spearIgnite: 7, stormCenter: 4 }; w.player(B.pid)!.build = { spearIgnite: 2 };
     w.player(A.pid)!.masteryGain = { bolt: 70, seal: 30 }; w.player(B.pid)!.masteryGain = { bolt: 10 };
     w.emit({ type: 'branchDone', kind: 'elite', pos: { x: 0, y: 0 } });
     w.emit({ type: 'branchDone', kind: 'challenge', pos: { x: 0, y: 0 } });
