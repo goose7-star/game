@@ -126,6 +126,8 @@ export interface BotPrefs {
   novaReserve?: boolean;
   /** Furtuna: „Prioritizează grupurile” sau „Păstrează pentru elite”. */
   storm?: 'groups' | 'elites';
+  /** Ramificația aleasă automat (implicit „elite”). */
+  branch?: 'elite' | 'challenge';
 }
 
 export const DEFAULT_BOT_PREFS: BotPrefs = { target: 'nearest', spell: 'both', rune: 'chain_bolt', mod: 'split_hook', novaReserve: true, storm: 'groups' };

@@ -46,6 +46,22 @@ const which = process.argv[2] || 'all';
     for (let i = 0; i < 3; i++) await shot('cripta-clopotar-' + i);
     await page.evaluate(() => { const w = window.__game.serverWorld; console.log(JSON.stringify(w.enemies.map(e => [e.kind, e.variant, e.guardId, e.guardRadius, e.id, Math.round(e.pos.x), Math.round(e.pos.y), e.alive, e.state])), JSON.stringify(w.players[0].hero.pos)); });
   }
+  if (which === 'storm' || which === 'all') {
+    await page.evaluate(() => { window.__game.debug.god(true); const p = window.__game.serverWorld.players[0]; for (const k of ['nova', 'storm']) if (!p.unlockedSkills.includes(k)) p.unlockedSkills.push(k); p.skills.q = 'storm'; p.skills.e = 'nova'; });
+    await page.evaluate(() => window.__game.debug.skipTo('cantor'));
+    await page.waitForTimeout(6000);
+    await hero(-150, 150, -20, -20);
+    // sulița înfiptă în centrul triunghiului, apoi Furtuna (întârzierea mărită ca să prindem încărcarea)
+    await page.evaluate(() => { const w = window.__game.serverWorld, p = w.players[0]; p.spear.state = 'embedded'; p.spear.pos = { x: -20, y: -20 }; p.spear.surface = 'floor'; p.hero.boltCd = 0; p.hero.stormCd = 0; for (const k of Object.keys(p.hero)) if (/cd$/i.test(k)) p.hero[k] = 0; });
+    await page.keyboard.press('KeyQ');
+    await page.waitForTimeout(80);
+    await page.evaluate(() => { for (const h of window.__game.serverWorld.hazards) if (h.kind === 'storm') h.delay = 30; });
+    await page.waitForTimeout(600); await shot('furtuna-sulita-aprinsa');
+    for (let i = 0; i < 6; i++) { const has = await page.evaluate(() => window.__game.world.hazards.some(h => h.kind === 'echo')); if (has) break; await page.waitForTimeout(1500); }
+    await shot('cantor-ecou-furtuna');
+    await page.evaluate(() => { const p = window.__game.serverWorld.players[0]; p.hero.pos = { x: -100, y: 100 }; for (const k of Object.keys(p.hero)) if (/cd$/i.test(k)) p.hero[k] = 0; });
+    await page.keyboard.press('KeyE'); await page.waitForTimeout(150); await shot('nova');
+  }
   console.log('erori:', errs.slice(0, 8));
   await b.close(); vite.kill();
   process.exit(0);

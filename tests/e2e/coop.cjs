@@ -93,7 +93,7 @@ async function approachAndHit(page, enemyId, clicks = 4) {
     await setKeys(keys);
     await sleep(60);
   }
-  await setKeys([]);
+  await setKeys([]); if (process.env.DBG) console.log("DBG near", near, await page.evaluate(id => { const g=window.__game,e=g.world.enemyById(id),h=g.world.hero; return JSON.stringify({e:e&&e.pos,h:h.pos,ph:g.world.phase,own:g.world.players.length}); }, enemyId));
   for (let i = 0; i < clicks; i++) {
     const ec = await page.evaluate(id => { const g = window.__game, e = g.world.enemyById(id); return e ? g.toCanvas(e.pos.x, e.pos.y) : null; }, enemyId);
     if (!ec) break;
@@ -234,6 +234,7 @@ function staticServer(dir, port) {
     const eid = (await state(G)).enemies.find(e => e.kind === 'grunt' && e.maxHp >= 400).id;
     await approachAndHit(G, eid, 4);
     await sleep(1500);
+    if (process.env.DBG) console.log('DBG2', JSON.stringify(await H.evaluate(() => window.__game.serverWorld.players.map(p => ({id:p.id, pos:p.hero.pos, aim:p.hero.aim, mc:p.hero.meleeCd, st:p.spear.state, sk:p.mode, ch:p.choosingMod, cn:p.connected, hp:p.hero.hp})))));
     sh = await state(H); sg = await state(G);
     const eh = sh.enemies.find(e => e.id === eid), eg = sg.enemies.find(e => e.id === eid);
     check('BC: lovitura oaspetelui (presence) e decisă de gazdă, aceeași viață la ambii', !!eh && !!eg && eh.hp === eg.hp && eh.hp < eh.maxHp, eh && eg ? `${eh.hp} / ${eg.hp}` : 'lipsă');

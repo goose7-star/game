@@ -19,7 +19,9 @@ export interface Plan { move: Vec; aim: Vec; melee: boolean; spear: boolean; das
 export function dungeonTarget(w: World, p: Player, mem: BotMem, near = 420): Enemy | null {
   const h = p.hero;
   const threats = w.enemies.filter(e => isThreat(e) && dist(e.pos, h.pos) <= near);
-  let t = pickByPref(threats, h.pos, p.botPrefs.target, mem.targetId);
+  // Clopotarul care leagă aliați: separă-l întâi (Cârligul îl trage afară; altfel lovit din flanc).
+  const ringer = threats.find(e => e.variant === 'bellringer' && (e.ai.bound ?? 0) > 0);
+  let t = ringer ?? pickByPref(threats, h.pos, p.botPrefs.target, mem.targetId);
   if (!t) {
     const obj = w.enemies.filter(e => attackable(e) && e.kind === 'dummy');
     t = pickByPref(obj, h.pos, 'nearest', mem.targetId);
@@ -37,6 +39,12 @@ function fightSpot(p: Player, t: Enemy): Vec | null {
     return add(t.pos, scale(away, t.radius + HR + (t.returnOnly ? 120 : 45)));
   }
   const d = dist(h.pos, t.pos);
+  // Țintă scutită din față (Clopotar cu aliați legați): atac din flanc, față de e.facing.
+  if (t.variant === 'bellringer' && (t.ai.bound ?? 0) > 0 && d < 260) {
+    const n = { x: -t.facing.y, y: t.facing.x };
+    const side = (h.pos.x - t.pos.x) * n.x + (h.pos.y - t.pos.y) * n.y >= 0 ? 1 : -1;
+    return add(t.pos, scale(n, side * (t.radius + HR + 30)));
+  }
   if (t.returnOnly) {
     if (d >= 150 && d <= 380) return null; // stai pe loc și aruncă
     return add(t.pos, scale(dirTo(t.pos, h.pos), 230));
@@ -77,9 +85,13 @@ export function planDungeon(w: World, p: Player, mem: BotMem, dt: number): Plan 
       forceBolt = tg;
     }
   } else if (D.gateOpen && D.gatePos) {
-    goal = D.gatePos; wantSpearBack = true;
-    const inZone = dist(h.pos, D.gatePos) <= D.gateZoneRadius - 4;
-    stopAt = inZone ? D.gateZoneRadius * 0.6 : 10;
+    // Ramificație: ieșirea după preferință (implicit elita).
+    const want = p.botPrefs.branch ?? 'elite';
+    const ex = D.exits?.find(x => x.kind === want) ?? D.exits?.[0];
+    const gp = ex ? ex.pos : D.gatePos, gr = ex ? ex.radius : D.gateZoneRadius;
+    goal = gp; wantSpearBack = true;
+    const inZone = dist(h.pos, gp) <= gr - 4;
+    stopAt = inZone ? gr * 0.6 : 10;
     status = inZone && D.inGate < D.needed ? 'Așteaptă colegul' : 'Spre poartă';
     target = nearThreat();
   } else {

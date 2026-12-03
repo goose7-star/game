@@ -1,6 +1,8 @@
 // Teste Riven: modurile AUTO-LUPTĂ și AUTO-DUNGEON. Botul produce doar InputState; nimic nu e scurtat (fără god-mode, fără damageEnemy).
 import { World } from '../../src/sim/world';
 import { botInput } from '../../src/sim/bot';
+import { startExpedition } from '../../src/sim/director';
+import { collectZones, zoneAt } from '../../src/sim/bot/perception';
 import type { GameEvent, Hazard, InputState, PlayerLoadout } from '../../src/sim/types';
 import { NO_GEAR } from '../../src/sim/types';
 import { dist, len } from '../../src/sim/math';
@@ -320,6 +322,49 @@ export default async function (t: any) {
     };
     const a = novaWith(1, true), b = novaWith(3, true), c = novaWith(1, false);
     check('Bot + Nova: cu rezervă doar la ≥3 inamici aproape; fără rezervă și la 1', a === 0 && b === 1 && c === 1, `1/rez=${a} 3/rez=${b} 1/fără=${c}`);
+  }
+
+  // ═════════ Cripta, Veteran, ramificația ═════════
+  {
+    const runExp = (seed: number, dun: string, diff: 'normal' | 'veteran', branch: boolean, pref?: 'elite' | 'challenge') => {
+      const w = new World(seed, { players: [{ id: 'p1', name: 'p1', loadout: skLo('bolt', 'storm') }] });
+      startExpedition(w, dun, diff, { branch });
+      w.setMode('p1', 'auto_dungeon');
+      if (pref) w.players[0].botPrefs.branch = pref;
+      const rooms: string[] = [];
+      while (!w.over && w.time < 900) {
+        w.step(DT, {});
+        for (const ev of w.drainEvents() as GameEvent[]) if (ev.type === 'roomEnter') rooms.push(ev.roomId);
+      }
+      return { w, rooms, tag: `${seed}:${w.phase === 'victory' ? 'V' : w.phase}@${w.time.toFixed(0)}s` };
+    };
+    const crypt = [1, 2, 3].map(s => runExp(s, 'crypt', 'normal', false));
+    check('Auto-dungeon: Cripta solo cu (bolt, storm), fără vindecare artificială, 3/3 seed-uri',
+      crypt.every(r => r.w.phase === 'victory' && r.rooms.slice(-4).join('>') === 'gallery>ossuary>conductors>choir'), crypt.map(r => r.tag).join(' '));
+    const vet = [1, 2].map(s => runExp(s, 'foundry', 'veteran', false));
+    check('Auto-dungeon: Turnătoria Veteran solo cu (bolt, storm)', vet.every(r => r.w.phase === 'victory'), vet.map(r => r.tag).join(' '));
+    const be = runExp(1, 'foundry', 'normal', true), bc = runExp(2, 'foundry', 'normal', true, 'challenge');
+    check('Auto-dungeon: ramificația după botPrefs.branch (implicit elita; provocarea pe plăci) și victorie',
+      be.w.phase === 'victory' && be.rooms.includes('branch_elite') && bc.w.phase === 'victory' && bc.rooms.includes('branch_plates'), `${be.tag} ${be.rooms.join('>')} | ${bc.tag} ${bc.rooms.join('>')}`);
+  }
+  {
+    // Percepția vede pericolele noi: ecou (doar în ultimele ~0,85 s și cât lovește), sector incins, placă.
+    const w = new World(93);
+    w.debugSkipTo('arena'); w.enemies = [];
+    const p = w.players[0];
+    const at = { x: 200, y: 200 };
+    const echo: any = { kind: 'echo', shape: 'circle', path: [{ ...at }], width: 60, radius: 60, delay: 1.6, gap: 0.9, strike: 0.45, t: 0, state: 'mark', n: 0, repeats: 1, damage: 10, hit: [] };
+    w.hazards.push(echo);
+    const early = !zoneAt(collectZones(w, p), at);
+    echo.t = 1.0;
+    const late = zoneAt(collectZones(w, p), at)?.label === 'Evită ecoul';
+    w.hazards = [{ kind: 'hot_sector', center: { x: 0, y: 0 }, rIn: 100, rOut: 250, a0: 0, a1: 1, state: 'warn', t: 0, warn: 0.9, life: 7, damage: 7, tickCd: 0.5, avoid: [] } as any];
+    const hot = !!zoneAt(collectZones(w, p), { x: 170, y: 60 }) && !zoneAt(collectZones(w, p), { x: -170, y: 60 });
+    w.hazards = [{ kind: 'plate', pos: { ...at }, radius: 50, state: 'idle', t: 0, damage: 10 } as any];
+    const idle = !zoneAt(collectZones(w, p), at);
+    (w.hazards[0] as any).state = 'lit';
+    const lit = !!zoneAt(collectZones(w, p), at);
+    check('Percepție: ecou periculos doar în ultimele 0,85 s, sector incins (arc), placă aprinsă', early && late && hot && idle && lit, `${early} ${late} ${hot} ${idle} ${lit}`);
   }
 
   function run0(w: World, s: number) { for (let i = 0; i < Math.round(s / DT); i++) w.step(DT, input({ aim: { x: 300, y: 300 }, manual: true }) as InputState); }
