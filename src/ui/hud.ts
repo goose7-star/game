@@ -86,6 +86,12 @@ const SPEAR: Record<string, { t: string; cls: string }> = {
 const ICON_ON = '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path d="M11 5.5c1.5 1.5 1.5 3.500 0 5M12.800 3.800c2.500 2.500 2.500 5.900 0 8.400" stroke="currentColor" fill="none" stroke-width="1.300"/></svg>';
 const ICON_OFF = '<svg viewBox="0 0 16 16"><path d="M2 6h3l4-3v10l-4-3H2z" fill="currentColor"/><path d="M11 5l4 6M15 5l-4 6" stroke="currentColor" fill="none" stroke-width="1.400"/></svg>';
 
+/** Expediția curentă e în Cripta Ecourilor? */
+function isCrypt(w: { dungeon?: unknown }): boolean {
+  const d = w.dungeon as { dungeonId?: string; id?: string } | undefined;
+  return (d?.dungeonId ?? d?.id ?? '').includes('crypt');
+}
+
 const fmtTime = (s: number) => `${Math.floor(s / 60)}:${String(Math.floor(s % 60)).padStart(2, '0')}`;
 
 export class Hud {
@@ -109,7 +115,8 @@ export class Hud {
   private serieN = 3;
   private be: WindowsBackend | null = null;
   /** Indicația NPC în HUD la `nearNpc` (oprește-o dacă o desenează lumea). */
-  showNpcPrompt = true;
+  /** Indicația NPC e desenată deja în lume (Iris A); HUD-ul n-o mai dublează. */
+  showNpcPrompt = false;
 
   constructor(private cb: HudCallbacks) {
     this.root = document.getElementById('ui')!;
@@ -324,6 +331,11 @@ export class Hud {
       case 'bossIntro': return 'Clopotul se trezește…';
       case 'boss': {
         const b = alive.find(e => e.kind === 'boss');
+        if (isCrypt(w)) {
+          if (b && (b.state === 'stunned' || b.vulnerable)) return '<b>Cantorul tace!</b> Lovește-l acum';
+          if (w.dungeon?.boss?.phase2) return 'Cantorul strigă — <b>ecourile se dublează</b>; citește traseul și mută-te înainte de repetare';
+          return 'Învinge <b>Cantorul Orb</b> — ecourile repetă loviturile după o clipă; Furtuna cu sulița în centru îl lovește din plin';
+        }
         if (b && b.state === 'slamRecover') return '<b>Ciocan înfipt!</b> Contraatacă acum';
         if (b && (b.state === 'stunned' || b.vulnerable)) return '<b>Turnătorul e amețit!</b> Lovește-l';
         if (w.dungeon?.boss?.phase2) return 'Clopotul s-a crăpat — ferește-te de <b>cioburi</b> și de al doilea bat';
@@ -373,7 +385,8 @@ export class Hud {
     const dgb = w.dungeon?.boss;
     if (boss) (this.el['boss-fill'] as HTMLElement).style.width = Math.max(0, (dgb ? dgb.hpFrac : boss.hp / boss.maxHp)) * 100 + '%';
     this.el['boss'].className = dgb?.phase2 ? 'p2' : '';
-    this.set('boss-nm', dgb?.phase2 ? 'Turnătorul — clopotul crăpat' : 'Turnătorul');
+    const bossName = isCrypt(w) ? 'Cantorul Orb' : 'Turnătorul';
+    this.set('boss-nm', dgb?.phase2 ? (isCrypt(w) ? 'Cantorul Orb — corul dublu' : 'Turnătorul — clopotul crăpat') : bossName);
 
     // Sloturile Q / E: ORICE magie echipată (pictogramă, nume, reîncărcare din erou) + efectele active cu sursele lor.
     const gear = (lp as unknown as { loadout?: { gear?: { sealDurationMul: number; boltCdMul: number } } }).loadout?.gear;
@@ -529,7 +542,7 @@ export class Hud {
     this.screen.style.display = 'flex';
     this.screen.innerHTML = `<div class="scr end">
       <h2 class="${win ? 'win' : 'lose'}">${win ? 'Victorie' : 'Înfrângere'}</h2>
-      <div class="sub" style="margin:0">${win ? 'Turnătorul a căzut, iar clopotul tace' : 'Clopotul bate pentru tine'}</div>
+      <div class="sub" style="margin:0">${win ? (isCrypt(w) ? 'Cantorul a amuțit, iar ecourile se sting' : 'Turnătorul a căzut, iar clopotul tace') : 'Clopotul bate pentru tine'}</div>
       <div class="stats">
         <div><div class="v">${fmtTime(s.time)}</div><div class="k">Timp</div></div>
         <div><div class="v">${s.kills}</div><div class="k">Inamici învinși</div></div>

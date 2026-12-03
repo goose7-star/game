@@ -55,7 +55,7 @@ const which = process.argv[2] || 'all';
     await page.evaluate(() => { const w = window.__game.serverWorld, p = w.players[0]; p.spear.state = 'embedded'; p.spear.pos = { x: -20, y: -20 }; p.spear.surface = 'floor'; p.hero.boltCd = 0; p.hero.stormCd = 0; for (const k of Object.keys(p.hero)) if (/cd$/i.test(k)) p.hero[k] = 0; });
     await page.keyboard.press('KeyQ');
     await page.waitForTimeout(80);
-    await page.evaluate(() => { for (const h of window.__game.serverWorld.hazards) if (h.kind === 'storm') h.delay = 30; });
+    await page.evaluate(() => { for (const h of window.__game.serverWorld.hazards) if (h.kind === 'storm') { h.delay = 30; window.__game.serverWorld.players[0].spear.pos = { x: h.center.x + 10, y: h.center.y + 6 }; } });
     await page.waitForTimeout(600); await shot('furtuna-sulita-aprinsa');
     for (let i = 0; i < 6; i++) { const has = await page.evaluate(() => window.__game.world.hazards.some(h => h.kind === 'echo')); if (has) break; await page.waitForTimeout(1500); }
     await shot('cantor-ecou-furtuna');

@@ -232,8 +232,11 @@ function staticServer(dir, port) {
     await H.evaluate(p => window.__game.debug.spawn('grunt', p.x + 90, p.y, true), g1);
     await waitFor(G, () => window.__game.world.enemies.some(e => e.kind === 'grunt' && e.maxHp >= 400));
     const eid = (await state(G)).enemies.find(e => e.kind === 'grunt' && e.maxHp >= 400).id;
+    if (process.env.DBG) await H.evaluate(() => { const w = window.__game.serverWorld; window.__ev = []; const o = w.emit.bind(w); w.emit = e => { if (e.type === 'melee' || e.type === 'hit' || e.type === 'immune') window.__ev.push(e.type + ':' + e.pid); o(e); }; });
     await approachAndHit(G, eid, 4);
     await sleep(1500);
+    if (process.env.DBG) console.log('DBG4', eid, JSON.stringify(await H.evaluate(() => window.__game.serverWorld.enemies.map(e => ({id:e.id,k:e.kind,hp:e.hp,m:e.maxHp,x:Math.round(e.pos.x),y:Math.round(e.pos.y)})))));
+    if (process.env.DBG) console.log('DBG3', JSON.stringify(await H.evaluate(() => window.__ev)));
     if (process.env.DBG) console.log('DBG2', JSON.stringify(await H.evaluate(() => window.__game.serverWorld.players.map(p => ({id:p.id, pos:p.hero.pos, aim:p.hero.aim, mc:p.hero.meleeCd, st:p.spear.state, sk:p.mode, ch:p.choosingMod, cn:p.connected, hp:p.hero.hp})))));
     sh = await state(H); sg = await state(G);
     const eh = sh.enemies.find(e => e.id === eid), eg = sg.enemies.find(e => e.id === eid);
